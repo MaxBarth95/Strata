@@ -1,0 +1,191 @@
+# The `cfg-smt` Format: Control-Flow Graphs with SMT-LIB Formulas
+
+`cfg-smt` is a JSON format that hands a Strata Core program to a model checker. A file holds control-flow graphs. Their
+edges carry SMT-LIB formulas and terms. The verification task is always the same: show that no error location is
+reachable.
+
+The file is a graph, not a program in another language. There are no statements, scopes, contracts or calls, and no
+types to infer. A reader needs a JSON parser and an SMT-LIB term parser. It needs no knowledge of Strata.
+
+This document describes version 1. The exporter is under development; until it exists, the examples in
+[`StrataTest/Backends/CFG/handwritten`](../StrataTest/Backends/CFG/handwritten) are written by hand.
+
+## Example
+
+The procedure
+
+```
+procedure CountUp(n : int, out y : int)
+spec {
+  requires int.ge(n, 0);
+  ensures [reached]: (y == n);
+}
+{
+  y := 0;
+  while (int.lt(y, n))
+  {
+    y := int.add(y, 1);
+  }
+};
+```
+
+can be written as
+
+```json
+{
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "CountUp.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "CountUp",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "y", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "init"},
+        {"id": "loop", "loopHead": true},
+        {"id": "body"},
+        {"id": "exit"},
+        {"id": "error", "error": {"label": "reached", "kind": "ensures"}}
+      ],
+      "edges": [
+        {"from": "start", "to": "init", "assume": "(>= n 0)"},
+        {"from": "init", "to": "loop", "assign": {"variable": "y", "term": "0"}},
+        {"from": "loop", "to": "body", "assume": "(< y n)"},
+        {"from": "body", "to": "loop", "assign": {"variable": "y", "term": "(+ y 1)"}},
+        {"from": "loop", "to": "exit", "assume": "(not (< y n))"},
+        {"from": "exit", "to": "error", "assume": "(not (= y n))"}
+      ]
+    }
+  ]
+}
+```
+
+## Structure
+
+Fields are required unless marked optional. A reader must reject a `format` or `version` it does not know, and should
+ignore other fields it does not know.
+
+### File
+
+| Field | Type | Meaning |
+|---|---|---|
+| `format` | string | Always `"cfg-smt"`. A writer puts this field first, so that a tool can recognize the file by its start. |
+| `version` | integer | `1` |
+| `source` | string | The file the graphs come from. Source ranges refer to it. |
+| `declarations` | list of strings | SMT-LIB commands that declare the sorts and functions the graphs use, in an order in which they can be replayed. Only `declare-sort`, `define-sort`, `declare-datatype(s)`, `declare-const`, `declare-fun`, `define-fun`, `define-fun-rec` and `define-funs-rec` occur. |
+| `graphs` | list of graphs | Each graph is a separate verification task. Names are unique in the file. |
+
+### Graph
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Usually the name of a procedure. |
+| `variables` | list of `{"name", "sort"}` | The state of the graph. `name` is an SMT-LIB symbol, `sort` an SMT-LIB sort. Names are unique in the graph and differ from the declared functions. |
+| `axioms` | list of strings | Closed formulas that may be assumed in this graph, and only in this graph. |
+| `initial` | string | The id of the location where runs start. |
+| `locations` | list of locations | |
+| `edges` | list of edges | |
+
+### Location
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Unique in the graph. |
+| `loopHead` | boolean, optional | `true` if a loop of the source program starts here. A hint: cycles may also exist without it. |
+| `error` | object, optional | Present if the location is an error location. An error location has no outgoing edges. |
+
+An `error` object describes the property that is violated when the location is reached:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `label` | string | The label of the property in the source program, or a generated one. For messages only; it need not be unique. |
+| `kind` | string | `assert`, `requires`, `ensures`, `invariant`, `measure` or `lemma`. For messages only. |
+| `range` | range, optional | Where the property is in the source. |
+
+### Edge
+
+| Field | Type | Meaning |
+|---|---|---|
+| `from`, `to` | string | Location ids. There may be several edges between the same two locations. |
+| `assume` | string | A formula. |
+| `assign` | `{"variable", "term"}` | A variable of the graph and a term of its sort. |
+| `havoc` | list of strings | Variables of the graph. |
+| `range` | range, optional | Where the edge comes from in the source. |
+| `abstraction` | string, optional | Present if the edge allows more than the program does. The text says why. See [Abstraction](#abstraction). |
+
+Every edge has exactly one of `assume`, `assign` and `havoc`.
+
+### Range
+
+`{"startLine", "startColumn", "endLine", "endColumn"}`. Lines and columns count from 1. The end column is exclusive.
+
+### Formulas and terms
+
+- They are SMT-LIB 2.7 text. Their free symbols are the graph's variables, the functions in `declarations`, and the
+  symbols of the SMT-LIB theories. The logic is `ALL`.
+- They are well-sorted without implicit conversions: where a `Real` is expected, the text has `1.0` or `(to_real i)`, not `1`.
+- The name of a variable is spelled the same way everywhere in a graph, including the bars of a quoted symbol such as
+  `|old g|`.
+
+## Meaning
+
+A **state** assigns a value to each variable. A **run** starts in the `initial` location with arbitrary values and
+follows edges:
+
+- `assume` can be taken only in a state that satisfies the formula, and does not change the state.
+- `assign` evaluates the term in the current state and stores it in the variable.
+- `havoc` gives each listed variable an arbitrary value.
+
+If several edges can be taken, any of them may be. If none can, the run ends there, which is not an error.
+
+A graph is **correct** if, for every interpretation of the declared symbols that satisfies its `axioms`, no run reaches an
+error location. Nothing is claimed about termination.
+
+Division by zero and similar cases follow SMT-LIB: `(div x 0)` has an unspecified value, and it is the same value whenever
+`x` is the same.
+
+### Abstraction
+
+An edge with `abstraction` stands for something the graph describes only approximately, such as a call that is replaced by
+the contract of the callee. The graph then has more runs than the program:
+
+- If no error location is reachable, the program is correct.
+- If an error location is reachable without such an edge, the program violates the property.
+- If it is reachable only through such an edge, the violation may not exist in the program. A tool should report that it
+  could not prove the property.
+
+## How Strata Core maps to the format
+
+| Strata Core | In the graph |
+|---|---|
+| Procedure with a body | One graph. `requires` is assumed at the start, `ensures` is checked at the end. |
+| Procedure without a body | No graph. |
+| `old g` of an `inout` parameter | A variable that is assigned the value of `g` at the start. |
+| `assert e` | An edge with `(not e)` to an error location, and an edge with `true` onward. Later checks do not assume `e`. |
+| Loop | A cycle. The loop is not cut. Its invariants are checked at the loop head like asserts. |
+| `decreases m` | Checks that `m` is not negative when an iteration starts and is smaller when it ends. |
+| Call | The contract of the callee: `requires` is checked and then assumed, outputs are set to arbitrary values, and `ensures` is assumed. Edges that lose information about the callee have `abstraction`. |
+| Lemma | One graph with one edge to an error location. |
+| `Map K V` | `(Array K V)`. Two maps with equal entries are equal. |
+
+A model checker can prove a loop without a sufficient invariant, as the loop is still there. `strata verify` cuts loops and
+needs the invariant.
+
+## Checking a file
+
+[`StrataTest/Backends/CFG/check_cfg.py`](../StrataTest/Backends/CFG/check_cfg.py) checks that a file is well-formed and
+searches for runs of bounded length that reach an error location. It needs Python and `z3`. It is also an example of a
+reader.
+
+```
+python3 StrataTest/Backends/CFG/check_cfg.py --bound 20 file.cfg.json
+```
+
+Its tests are in `test_check_cfg.py` in the same directory.

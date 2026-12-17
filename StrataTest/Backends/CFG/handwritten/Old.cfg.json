@@ -1,0 +1,48 @@
+{
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Old.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "Increment",
+      "variables": [
+        {"name": "g", "sort": "Int"},
+        {"name": "|old g|", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "body"},
+        {"id": "exit"},
+        {"id": "error", "error": {"label": "incremented", "kind": "ensures", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 51}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "body", "assign": {"variable": "|old g|", "term": "g"}},
+        {"from": "body", "to": "exit", "assign": {"variable": "g", "term": "(+ g 1)"}, "range": {"startLine": 9, "startColumn": 3, "endLine": 9, "endColumn": 22}},
+        {"from": "exit", "to": "error", "assume": "(not (= g (+ |old g| 1)))", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 51}}
+      ]
+    },
+    {
+      "name": "Unchanged",
+      "variables": [
+        {"name": "g", "sort": "Int"},
+        {"name": "|old g|", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "body"},
+        {"id": "exit"},
+        {"id": "error", "error": {"label": "changed", "kind": "ensures", "range": {"startLine": 15, "startColumn": 3, "endLine": 15, "endColumn": 35}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "body", "assign": {"variable": "|old g|", "term": "g"}},
+        {"from": "body", "to": "exit", "assign": {"variable": "g", "term": "g"}, "range": {"startLine": 18, "startColumn": 3, "endLine": 18, "endColumn": 10}},
+        {"from": "exit", "to": "error", "assume": "(not (not (= g |old g|)))", "range": {"startLine": 15, "startColumn": 3, "endLine": 15, "endColumn": 35}}
+      ]
+    }
+  ]
+}

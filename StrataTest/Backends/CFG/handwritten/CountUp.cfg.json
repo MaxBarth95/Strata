@@ -1,0 +1,33 @@
+{
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "CountUp.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "CountUp",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "y", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "init"},
+        {"id": "loop", "loopHead": true},
+        {"id": "body"},
+        {"id": "exit"},
+        {"id": "error", "error": {"label": "reached", "kind": "ensures"}}
+      ],
+      "edges": [
+        {"from": "start", "to": "init", "assume": "(>= n 0)"},
+        {"from": "init", "to": "loop", "assign": {"variable": "y", "term": "0"}},
+        {"from": "loop", "to": "body", "assume": "(< y n)"},
+        {"from": "body", "to": "loop", "assign": {"variable": "y", "term": "(+ y 1)"}},
+        {"from": "loop", "to": "exit", "assume": "(not (< y n))"},
+        {"from": "exit", "to": "error", "assume": "(not (= y n))"}
+      ]
+    }
+  ]
+}

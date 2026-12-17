@@ -1,0 +1,34 @@
+{
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Sorts.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "Sorts",
+      "variables": [
+        {"name": "m", "sort": "(Array Int (_ BitVec 8))"},
+        {"name": "x", "sort": "(_ BitVec 8)"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "l1"},
+        {"id": "l2"},
+        {"id": "l3"},
+        {"id": "error_stored", "error": {"label": "stored", "kind": "assert", "range": {"startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 51}}},
+        {"id": "error_wraps", "error": {"label": "wraps", "kind": "assert", "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 50}}},
+        {"id": "error_positive", "error": {"label": "positive", "kind": "assert", "range": {"startLine": 9, "startColumn": 3, "endLine": 9, "endColumn": 39}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "l1", "assign": {"variable": "m", "term": "(store m 0 (bvadd x #x01))"}, "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 37}},
+        {"from": "l1", "to": "error_stored", "assume": "(not (= (select m 0) (bvadd x #x01)))", "range": {"startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 51}},
+        {"from": "l1", "to": "l2", "assume": "true", "range": {"startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 51}},
+        {"from": "l2", "to": "error_wraps", "assume": "(not (= (bvsub (select m 0) #x01) x))", "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 50}},
+        {"from": "l2", "to": "l3", "assume": "true", "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 50}},
+        {"from": "l3", "to": "error_positive", "assume": "(not (bvsgt (select m 0) x))", "range": {"startLine": 9, "startColumn": 3, "endLine": 9, "endColumn": 39}}
+      ]
+    }
+  ]
+}

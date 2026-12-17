@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# Copyright Strata Contributors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+"""Tests check_cfg.py on the hand-written graphs and on malformed ones. Run with `python3 test_check_cfg.py`."""
+import copy
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OK, BAD, MAYBE = "not reached", "violated", "maybe violated"
+EXPECTED = {
+    "SimpleProc": {"Test_ensures_0": OK, "Test_ensures_1": OK},
+    "CountUp": {"reached": OK},
+    "CountByTwo": {"nonneg": OK, "reached": BAD},
+    "Old": {"incremented": OK, "changed": BAD},
+    "Calls": {"four": OK, "next": MAYBE},
+    "Sorts": {"stored": OK, "wraps": OK, "positive": BAD},
+}
+
+
+def load(name):
+    return json.loads((HERE / "handwritten" / f"{name}.cfg.json").read_text())
+
+
+def check(data):
+    """Exit code and verdict per label of check_cfg.py on `data`."""
+    with tempfile.NamedTemporaryFile("w", suffix=".cfg.json") as f:
+        json.dump(data, f)
+        f.flush()
+        run = subprocess.run([sys.executable, HERE / "check_cfg.py", f.name], capture_output=True, text=True)
+    return run.returncode, dict(re.findall(r"\[(.*)\]: (.*)", run.stdout))
+
+
+class CheckCfgTest(unittest.TestCase):
+    def test_handwritten(self):
+        self.assertEqual(set(EXPECTED), {p.name.split(".")[0] for p in (HERE / "handwritten").glob("*.cfg.json")})
+        for name, verdicts in EXPECTED.items():
+            with self.subTest(name):
+                code = 1 if BAD in verdicts.values() else 2 if MAYBE in verdicts.values() else 0
+                self.assertEqual(check(load(name)), (code, verdicts))
+
+    def test_document_example(self):
+        text = (HERE / "../../../docs/CfgExport.md").read_text()
+        self.assertEqual(json.loads(re.search(r"```json\n(.*?)```", text, re.S).group(1)), load("CountUp"))
+
+    def test_declarations_and_axioms(self):
+        data = load("CountUp")
+        data["declarations"] = ["(declare-fun f (Int) Int)"]
+        data["graphs"][0]["axioms"] = ["(forall ((i Int)) (= (f i) i))"]
+        data["graphs"][0]["edges"][3]["assign"]["term"] = "(f (+ y 1))"
+        self.assertEqual(check(data), (0, {"reached": OK}))
+        data["graphs"][0]["axioms"] = []
+        self.assertEqual(check(data), (1, {"reached": BAD}))
+
+    def test_malformed(self):
+        def version(d): d["version"] = 2
+        def initial(d): d["graphs"][0]["initial"] = "nowhere"
+        def target(d): d["graphs"][0]["edges"][0]["to"] = "nowhere"
+        def two_operations(d): d["graphs"][0]["edges"][0]["havoc"] = ["y"]
+        def no_operation(d): del d["graphs"][0]["edges"][0]["assume"]
+        def leaves_error(d): d["graphs"][0]["edges"][0]["from"] = "error"
+        def unknown_variable(d): d["graphs"][0]["edges"][1]["assign"]["variable"] = "z"
+        def unknown_symbol(d): d["graphs"][0]["edges"][0]["assume"] = "(>= z 0)"
+        def wrong_sort(d): d["graphs"][0]["edges"][1]["assign"]["term"] = "true"
+        def clash(d): d["declarations"] = ["(declare-const n Int)"]
+        for change in (version, initial, target, two_operations, no_operation, leaves_error, unknown_variable,
+                       unknown_symbol, wrong_sort, clash):
+            with self.subTest(change.__name__):
+                data = copy.deepcopy(load("CountUp"))
+                change(data)
+                self.assertEqual(check(data), (3, {}))
+
+
+if __name__ == "__main__":
+    unittest.main()

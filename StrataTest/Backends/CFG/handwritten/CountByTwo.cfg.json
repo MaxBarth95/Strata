@@ -1,0 +1,37 @@
+{
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "CountByTwo.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "CountByTwo",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "y", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "init"},
+        {"id": "loop", "loopHead": true},
+        {"id": "loop_checked"},
+        {"id": "body"},
+        {"id": "exit"},
+        {"id": "error_nonneg", "error": {"label": "nonneg", "kind": "invariant", "range": {"startLine": 12, "startColumn": 25, "endLine": 12, "endColumn": 37}}},
+        {"id": "error_reached", "error": {"label": "reached", "kind": "ensures", "range": {"startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 31}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "init", "assume": "(>= n 3)", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 25}},
+        {"from": "init", "to": "loop", "assign": {"variable": "y", "term": "0"}, "range": {"startLine": 10, "startColumn": 3, "endLine": 10, "endColumn": 10}},
+        {"from": "loop", "to": "error_nonneg", "assume": "(not (>= y 0))", "range": {"startLine": 12, "startColumn": 25, "endLine": 12, "endColumn": 37}},
+        {"from": "loop", "to": "loop_checked", "assume": "true", "range": {"startLine": 12, "startColumn": 25, "endLine": 12, "endColumn": 37}},
+        {"from": "loop_checked", "to": "body", "assume": "(< y n)", "range": {"startLine": 11, "startColumn": 10, "endLine": 11, "endColumn": 22}},
+        {"from": "body", "to": "loop", "assign": {"variable": "y", "term": "(+ y 2)"}, "range": {"startLine": 14, "startColumn": 5, "endLine": 14, "endColumn": 24}},
+        {"from": "loop_checked", "to": "exit", "assume": "(not (< y n))", "range": {"startLine": 11, "startColumn": 10, "endLine": 11, "endColumn": 22}},
+        {"from": "exit", "to": "error_reached", "assume": "(not (= y n))", "range": {"startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 31}}
+      ]
+    }
+  ]
+}

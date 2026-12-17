@@ -1,0 +1,57 @@
+{
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Calls.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "Strong",
+      "variables": [
+        {"name": "x", "sort": "Int"},
+        {"name": "y", "sort": "Int"},
+        {"name": "arg", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "call1_arg"},
+        {"id": "call1_havoc"},
+        {"id": "call1_done"},
+        {"id": "call2_arg"},
+        {"id": "call2_havoc"},
+        {"id": "exit"},
+        {"id": "error", "error": {"label": "four", "kind": "ensures", "range": {"startLine": 16, "startColumn": 3, "endLine": 16, "endColumn": 40}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "call1_arg", "assign": {"variable": "arg", "term": "x"}, "range": {"startLine": 19, "startColumn": 3, "endLine": 19, "endColumn": 25}},
+        {"from": "call1_arg", "to": "call1_havoc", "havoc": ["y"], "abstraction": "call to Double replaced by its contract", "range": {"startLine": 19, "startColumn": 3, "endLine": 19, "endColumn": 25}},
+        {"from": "call1_havoc", "to": "call1_done", "assume": "(= y (* arg 2))", "range": {"startLine": 19, "startColumn": 3, "endLine": 19, "endColumn": 25}},
+        {"from": "call1_done", "to": "call2_arg", "assign": {"variable": "arg", "term": "y"}, "range": {"startLine": 20, "startColumn": 3, "endLine": 20, "endColumn": 25}},
+        {"from": "call2_arg", "to": "call2_havoc", "havoc": ["y"], "abstraction": "call to Double replaced by its contract", "range": {"startLine": 20, "startColumn": 3, "endLine": 20, "endColumn": 25}},
+        {"from": "call2_havoc", "to": "exit", "assume": "(= y (* arg 2))", "range": {"startLine": 20, "startColumn": 3, "endLine": 20, "endColumn": 25}},
+        {"from": "exit", "to": "error", "assume": "(not (= y (* x 4)))", "range": {"startLine": 16, "startColumn": 3, "endLine": 16, "endColumn": 40}}
+      ]
+    },
+    {
+      "name": "Weak",
+      "variables": [
+        {"name": "x", "sort": "Int"},
+        {"name": "y", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "call_havoc"},
+        {"id": "exit"},
+        {"id": "error", "error": {"label": "next", "kind": "ensures", "range": {"startLine": 26, "startColumn": 3, "endLine": 26, "endColumn": 40}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "call_havoc", "havoc": ["y"], "abstraction": "call to Bigger replaced by its contract", "range": {"startLine": 29, "startColumn": 3, "endLine": 29, "endColumn": 25}},
+        {"from": "call_havoc", "to": "exit", "assume": "(> y x)", "range": {"startLine": 29, "startColumn": 3, "endLine": 29, "endColumn": 25}},
+        {"from": "exit", "to": "error", "assume": "(not (= y (+ x 1)))", "range": {"startLine": 26, "startColumn": 3, "endLine": 26, "endColumn": 40}}
+      ]
+    }
+  ]
+}
