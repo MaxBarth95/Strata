@@ -18,8 +18,12 @@ Writes each procedure with a body, and each lemma, of a Strata Core program as o
 `cfg-smt` format, which `docs/CfgExport.md` describes. A model checker reads the graphs without
 knowing Strata.
 
-The procedure is lowered to a control-flow graph by `Core.stmtsToCFG`, which turns loop
-invariants and measures into asserts at the loop head. Every command becomes one edge.
+Calls are replaced by the contracts of their callees (`callElim`, as in `strata verify`); the
+assumption of the `ensures` of a callee with a body becomes an edge with `abstraction`. A
+structured body is lowered to a control-flow graph by `Core.stmtsToCFG`, which turns loop
+invariants and measures into asserts at the loop head; a `cfg` body is used as it is, with the
+invariants of a block as asserts at its start (`cfgInvariantsToAsserts`). Every command becomes
+one edge.
 `requires` is assumed at the start, `ensures` is checked at the end, and each `old g` is a
 variable assigned `g` at the start. Formulas are encoded by the SMT encoder of `strata verify`,
 with maps as SMT arrays.
@@ -29,9 +33,9 @@ The construction of a graph (`procedureGraph`, `lemmaGraph`) is separate from it
 
 ### Not supported yet
 
-Calls and CFG bodies, type declarations, axioms, `distinct`, functions, polymorphic procedures
-and lemmas, `cover`, and variables of a type other than `bool`, `int`, `real`, bitvectors and
-`Map`s of these. Each is rejected as a known limitation that names it, rather than dropped.
+Type declarations, axioms, `distinct`, functions, polymorphic procedures and lemmas, `cover`,
+and variables of a type other than `bool`, `int`, `real`, bitvectors and `Map`s of these. Each
+is rejected as a known limitation that names it, rather than dropped.
 -/
 
 namespace CoreToCfg
@@ -73,6 +77,8 @@ structure Edge where
   dst : String
   action : Action
   range : Option SourceRange := none
+  /-- Why the edge allows more runs than the program, if it does. -/
+  abstraction : Option String := none
 
 /-- Where a checked property comes from (`kind` of an error location). -/
 inductive CheckKind where
@@ -129,9 +135,9 @@ abbrev BuildM := StateT BuildState (Except Failure)
 def addLoc (l : String) : BuildM Unit :=
   modify fun s => { s with locations := s.locations.push l }
 
-def addEdge (src dst : String) (action : Action) (range : Option SourceRange := none) :
-    BuildM Unit :=
-  modify fun s => { s with edges := s.edges.push { src, dst, action, range } }
+def addEdge (src dst : String) (action : Action) (range : Option SourceRange := none)
+    (abstraction : Option String := none) : BuildM Unit :=
+  modify fun s => { s with edges := s.edges.push { src, dst, action, range, abstraction } }
 
 /-- The check of `e` at `src`: an edge with `(not e)` to a new error location, and, when `dst`
     is given, an edge with `true` to `dst`. -/
@@ -145,6 +151,28 @@ def addCheck (src : String) (dst : Option String) (label : String) (kind : Check
 def limitation (what : String) : Failure :=
   .knownLimitation s!"{what} is not supported yet"
 
+/-- Why an assumption labelled `l` over-approximates, if it is a marker of an abstraction phase
+    (`Core.isAbstractionMarker`): the postcondition assumptions of a call replaced by the contract
+    of its callee, and the corresponding assumption of a call to a callee without
+    postconditions. -/
+def abstractionOf (l : String) : Option String :=
+  if l.startsWith Core.CallElim.callElimAssumePrefix ||
+      l.startsWith Core.CallElim.callElimHavocPrefix then
+    some "a call is replaced by the contract of the callee"
+  else if Core.isAbstractionMarker l then some s!"over-approximation '{l}'"
+  else none
+
+/-- Label prefix of the asserts of the loop invariants of `cfg` bodies
+    (`cfgInvariantsToAsserts`). -/
+def cfgInvariantPrefix : String := "$__coreToCfgInv_"
+
+/-- The label of a check for messages: without the prefix of a generated label that only says
+    what the kind says. -/
+def displayLabel (l : String) : String :=
+  let strip (pfx : String) : Option String :=
+    if l.startsWith pfx then some (l.drop pfx.length).toString else none
+  (strip Core.CallElim.callElimAssertPrefix <|> strip cfgInvariantPrefix).getD l
+
 /-- The edges of command `c` from `src` to `dst`. `kindOf` gives the kind of an assert by its
     label, and `rangeOfAssert` its range when its metadata has none. -/
 def addCommand (kindOf : String → CheckKind)
@@ -157,10 +185,10 @@ def addCommand (kindOf : String → CheckKind)
     | .init x _ (.det e) md => addEdge src dst (.assign x e) (rangeOf md [e])
     | .set x .nondet md => addEdge src dst (.havoc [x]) (rangeOf md [])
     | .set x (.det e) md => addEdge src dst (.assign x e) (rangeOf md [e])
-    | .assume _ e md => addEdge src dst (.assume (.holds e)) (rangeOf md [e])
+    | .assume l e md => addEdge src dst (.assume (.holds e)) (rangeOf md [e]) (abstractionOf l)
     | .assert l e md =>
       let range := ((getFileRange md).map (·.range)).filter (!·.isNone) <|> rangeOfAssert l e
-      addCheck src dst l (kindOf l) e range
+      addCheck src dst (displayLabel l) (kindOf l) e range
     | .cover l _ _ => throw (limitation s!"'cover' ('{l}')")
 
 /-- The edges of a chain of commands from `first`: the location after the `i`-th command is
@@ -206,7 +234,7 @@ def contract (g : Graph) : Graph := Id.run do
     | [e] =>
       match e.action with
       | .assume f =>
-        if f.isTrue && e.dst != l then
+        if f.isTrue && e.dst != l && e.abstraction.isNone then
           g := { g with
             locations := g.locations.erase l
             edges := (g.edges.filter (·.src != l)).map fun e' =>
@@ -272,18 +300,18 @@ def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
   let name := p.header.name.name
   unless p.header.typeArgs.isEmpty do
     throw (limitation s!"the polymorphic procedure '{name}'")
-  let ss ← match p.body with
+  let (cfg, invLabels) ← match p.body with
     | .abstract => return none
-    | .cfg _ _ => throw (limitation s!"the CFG body of procedure '{name}'")
-    | .structured ss _ => pure ss
-  if let some msg := Core.StructuredToUnstructured.shapeError? name ss then
-    throw (.inputError msg)
-  let some cfg := Core.stmtsToCFG ss
-    | throw (limitation s!"a call in procedure '{name}'")
+    | .cfg cfg _ => pure (cfg, [])
+    | .structured ss _ =>
+      if let some msg := Core.StructuredToUnstructured.shapeError? name ss then
+        throw (.inputError msg)
+      match Core.stmtsToCFG ss with
+      | some cfg => pure (cfg, invariantLabels ss)
+      | none => throw (.internalError s!"a call in procedure '{name}' after call elimination")
   let cmds := cfg.blocks.flatMap (·.2.cmds)
   -- Invariant asserts carry no source location; measure asserts carry a generated label and no
   -- source location. The kind comes from the label, the range from the expression.
-  let invLabels := invariantLabels ss
   let measureRanges : List (String × SourceRange) := cmds.filterMap fun
     | .cmd (.assert l e _) =>
       if l.startsWith measureDecreasePrefix then
@@ -291,9 +319,10 @@ def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
       else none
     | _ => none
   let kindOf (l : String) : CheckKind :=
-    if invLabels.contains l ||
+    if invLabels.contains l || l.startsWith cfgInvariantPrefix ||
         l.startsWith Imperative.StructuredToUnstructured.invariantPrefix then .invariant
     else if l.startsWith measureLbPrefix || l.startsWith measureDecreasePrefix then .measure
+    else if l.startsWith Core.CallElim.callElimAssertPrefix then .requires
     else .assert
   let rangeOfAssert (l : String) (e : Expression.Expr) : Option SourceRange :=
     if l.startsWith measureLbPrefix then
@@ -476,7 +505,10 @@ def encodeGraph (fm : Lean.FileMap) (ind : String) (g : Graph) :
     let range := match e.range with
       | some r => s!", \"range\": {rangeJson fm r}"
       | none => ""
-    edges := edges.push s!"\{\"from\": {q e.src}, \"to\": {q e.dst}, {body}{range}}"
+    let abstraction := match e.abstraction with
+      | some a => s!", \"abstraction\": {q a}"
+      | none => ""
+    edges := edges.push s!"\{\"from\": {q e.src}, \"to\": {q e.dst}, {body}{range}{abstraction}}"
   let loopHeads := findLoopHeads g
   let locs := g.locations.map (fun l =>
       if loopHeads.contains l then s!"\{\"id\": {q l}, \"loopHead\": true}"
@@ -548,11 +580,41 @@ def render (fm : Lean.FileMap) (source : String) (gs : List Graph) :
     s!"  \"graphs\": {jsonLines "  " graphs.toList}\n" ++
     "}\n"
 
-/-- The phases run before the export: type checking, and the checks of the preconditions of
-    built-in operations such as division (`precondElim`). -/
-def phases : List Core.PipelinePhase :=
+/-- The phases run before the export, as in `strata verify`: type checking, and call
+    elimination, which replaces each call by the contract of its callee. -/
+def phasesBefore : List Core.PipelinePhase :=
   [Strata.Core.passTypeCheck Core.VerifyOptions.quiet, Strata.Core.passEraseAscriptions,
-   Strata.Core.passPrecondElim]
+   Strata.Core.passCallElim]
+
+/-- The phases run after `cfgInvariantsToAsserts`: the checks of the preconditions of built-in
+    operations such as `int.safeDiv` (`precondElim`). -/
+def phasesAfter : List Core.PipelinePhase := [Strata.Core.passPrecondElim]
+
+/-- `p` with the loop invariants of each `cfg` body, `@[loopInvariant = (e)]` on a block, as
+    asserts at the start of the block, labelled `cfgInvariantPrefix ++ "<block>_<i>"`. The loop
+    stays: the invariant is checked whenever the block is entered. `precondElim` refuses a block
+    with a loop invariant, and then checks the asserts like any other. -/
+def cfgInvariantsToAsserts (p : Program) : Except Failure Program := do
+  let decls ← p.decls.mapM fun d => match d with
+    | .proc proc md =>
+      match proc.body with
+      | .cfg cfg o => do
+        let blocks ← cfg.blocks.mapM fun (l, b) => do
+          let invs ← match CFGLoopElim.loopInvariants proc.header.name.name l b with
+            | .ok invs => pure invs
+            | .error msg => throw (.inputError msg)
+          let asserts : List Command := invs.zipIdx.map fun (e, i) =>
+            let md' := match exprRange? e, e.metadata.uri with
+              | some r, some u => MetaData.ofSourceRange u r
+              | _, _ => b.md
+            .cmd (.assert s!"{cfgInvariantPrefix}{l}_{i}" e md')
+          pure (l, { b with
+            cmds := asserts ++ b.cmds
+            md := b.md.eraseAllElems (.label MetaData.loopInvariantKey) })
+        pure (Decl.proc { proc with body := .cfg { cfg with blocks } o } md)
+      | _ => pure d
+    | d => pure d
+  return { p with decls }
 
 /-- The `cfg-smt` document of the Core program `pgm`, read from `source` with input context
     `ictx`. -/
@@ -561,11 +623,20 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
   let program ← match Strata.strataProgramToCore pgm ictx with
     | .error msg => return .error (.inputError msg)
     | .ok p => pure p
+  let errorOf (e : Strata.Message) : Failure :=
+    .inputError (toString (e.format (some ictx.fileMap)))
   -- The phases look up the preconditions of built-in operations in the factory of the state.
   let initState := { Core.Transform.CoreTransformState.emp with factory := Core.Factory }
-  let program ← match ← (Core.runTransforms program phases initState).toBaseIO with
+  let before ← (Core.runTransforms program phasesBefore initState).toBaseIO
+  let (program, state) ← match before with
+    | .ok r => pure r
+    | .error e => return .error (errorOf e)
+  let program ← match cfgInvariantsToAsserts program with
+    | .ok p => pure p
+    | .error e => return .error e
+  let program ← match ← (Core.runTransforms program phasesAfter state).toBaseIO with
     | .ok (p, _) => pure p
-    | .error e => return .error (.inputError (toString (e.format (some ictx.fileMap))))
+    | .error e => return .error (errorOf e)
   match programGraphs program with
   | .error e => return .error e
   | .ok gs => render ictx.fileMap source gs

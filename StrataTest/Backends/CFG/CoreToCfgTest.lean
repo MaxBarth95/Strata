@@ -279,14 +279,325 @@ info: {
 lemma [plus_zero] (x : int): int.add(x, 0) == x;
 "
 
-/-! ## Rejected input -/
+/-! ## Calls and `cfg` bodies -/
 
-/-- info: known limitation: a call in procedure 'P' is not supported yet -/
+-- `Examples/DoubleTwice.core.st` without its license header. `Double` has a body, so its contract
+-- at the calls is an abstraction.
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "DoubleTwice.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "Double",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "result", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "double_correct", "kind": "ensures", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 55}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "exit", "assign": {"variable": "result", "term": "(+ n n)"}, "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 27}},
+        {"from": "exit", "to": "error#0", "assume": "(not (= result (* n 2)))", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 55}}
+      ]
+    },
+    {
+      "name": "TestProc",
+      "variables": [
+        {"name": "x", "sort": "Int"},
+        {"name": "output", "sort": "Int"},
+        {"name": "$__callElimTmp_arg_0", "sort": "Int"},
+        {"name": "$__callElimTmp_output_1", "sort": "Int"},
+        {"name": "$__callElimTmp_arg_3", "sort": "Int"},
+        {"name": "$__callElimTmp_output_4", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "$__s2u_l$_1#1"},
+        {"id": "$__s2u_l$_1#2"},
+        {"id": "$__s2u_l$_1#3"},
+        {"id": "$__s2u_l$_1#4"},
+        {"id": "$__s2u_l$_1#5"},
+        {"id": "$__s2u_l$_1#6"},
+        {"id": "$__s2u_l$_1#7"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "testProc_result", "kind": "ensures", "range": {"startLine": 13, "startColumn": 3, "endLine": 13, "endColumn": 56}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "$__s2u_l$_1#1", "assign": {"variable": "$__callElimTmp_arg_0", "term": "x"}, "range": {"startLine": 16, "startColumn": 3, "endLine": 16, "endColumn": 30}},
+        {"from": "$__s2u_l$_1#1", "to": "$__s2u_l$_1#2", "assign": {"variable": "$__callElimTmp_output_1", "term": "output"}, "range": {"startLine": 16, "startColumn": 3, "endLine": 16, "endColumn": 30}},
+        {"from": "$__s2u_l$_1#2", "to": "$__s2u_l$_1#3", "havoc": ["output"], "range": {"startLine": 16, "startColumn": 3, "endLine": 16, "endColumn": 30}},
+        {"from": "$__s2u_l$_1#3", "to": "$__s2u_l$_1#4", "assume": "(= output (* $__callElimTmp_arg_0 2))", "range": {"startLine": 16, "startColumn": 3, "endLine": 16, "endColumn": 30}, "abstraction": "a call is replaced by the contract of the callee"},
+        {"from": "$__s2u_l$_1#4", "to": "$__s2u_l$_1#5", "assign": {"variable": "$__callElimTmp_arg_3", "term": "output"}, "range": {"startLine": 17, "startColumn": 3, "endLine": 17, "endColumn": 35}},
+        {"from": "$__s2u_l$_1#5", "to": "$__s2u_l$_1#6", "assign": {"variable": "$__callElimTmp_output_4", "term": "output"}, "range": {"startLine": 17, "startColumn": 3, "endLine": 17, "endColumn": 35}},
+        {"from": "$__s2u_l$_1#6", "to": "$__s2u_l$_1#7", "havoc": ["output"], "range": {"startLine": 17, "startColumn": 3, "endLine": 17, "endColumn": 35}},
+        {"from": "$__s2u_l$_1#7", "to": "exit", "assume": "(= output (* $__callElimTmp_arg_3 2))", "range": {"startLine": 17, "startColumn": 3, "endLine": 17, "endColumn": 35}, "abstraction": "a call is replaced by the contract of the callee"},
+        {"from": "exit", "to": "error#0", "assume": "(not (= output (* x 4)))", "range": {"startLine": 13, "startColumn": 3, "endLine": 13, "endColumn": 56}}
+      ]
+    }
+  ]
+}
+-/
 #guard_msgs in
-#eval run "Call.core.st" "program Core;
-procedure Q(out y : int) spec { ensures int.gt(y, 0); };
-procedure P(out z : int) { call Q(out z); };
+#eval run "DoubleTwice.core.st" "program Core;
+
+procedure Double(n : int, out result : int)
+spec {
+  ensures [double_correct]: (result == int.mul(n, 2));
+}
+{
+  result := int.add(n, n);
+};
+
+procedure TestProc(x : int, out output : int)
+spec {
+  ensures [testProc_result]: (output == int.mul(x, 4));
+}
+{
+  call Double(x, out output);
+  call Double(output, out output);
+};
 "
+
+-- `Examples/CFGSimple.core.st` without its license header: `cfg` bodies, one with a loop whose
+-- invariant is checked at its header.
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "CFGSimple.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "Max",
+      "variables": [
+        {"name": "x", "sort": "Int"},
+        {"name": "y", "sort": "Int"},
+        {"name": "m", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "entry"},
+        {"id": "then_branch"},
+        {"id": "else_branch"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "Max_ensures_0", "kind": "ensures", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 26}}},
+        {"id": "error#1", "error": {"label": "Max_ensures_1", "kind": "ensures", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 26}}},
+        {"id": "error#2", "error": {"label": "Max_ensures_2", "kind": "ensures", "range": {"startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 30}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "entry", "assume": "true"},
+        {"from": "entry", "to": "then_branch", "assume": "(>= x y)", "range": {"startLine": 11, "startColumn": 5, "endLine": 11, "endColumn": 66}},
+        {"from": "entry", "to": "else_branch", "assume": "(not (>= x y))", "range": {"startLine": 11, "startColumn": 5, "endLine": 11, "endColumn": 66}},
+        {"from": "then_branch", "to": "exit", "assign": {"variable": "m", "term": "x"}, "range": {"startLine": 14, "startColumn": 5, "endLine": 14, "endColumn": 12}},
+        {"from": "else_branch", "to": "exit", "assign": {"variable": "m", "term": "y"}, "range": {"startLine": 18, "startColumn": 5, "endLine": 18, "endColumn": 12}},
+        {"from": "exit", "to": "error#0", "assume": "(not (>= m x))", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 26}},
+        {"from": "exit", "to": "error#1", "assume": "(not (>= m y))", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 26}},
+        {"from": "exit", "to": "error#2", "assume": "(not (or (= m x) (= m y)))", "range": {"startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 30}}
+      ]
+    },
+    {
+      "name": "CountUp",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "y", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "entry"},
+        {"id": "loop", "loopHead": true},
+        {"id": "loop#1"},
+        {"id": "body"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "loop_0", "kind": "invariant", "range": {"startLine": 36, "startColumn": 22, "endLine": 36, "endColumn": 34}}},
+        {"id": "error#1", "error": {"label": "CountUp_ensures_1", "kind": "ensures", "range": {"startLine": 29, "startColumn": 3, "endLine": 29, "endColumn": 20}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "entry", "assume": "(>= n 0)", "range": {"startLine": 28, "startColumn": 3, "endLine": 28, "endColumn": 27}},
+        {"from": "entry", "to": "loop", "assign": {"variable": "y", "term": "0"}, "range": {"startLine": 33, "startColumn": 5, "endLine": 33, "endColumn": 12}},
+        {"from": "loop", "to": "error#0", "assume": "(not (<= y n))", "range": {"startLine": 36, "startColumn": 22, "endLine": 36, "endColumn": 34}},
+        {"from": "loop", "to": "loop#1", "assume": "true"},
+        {"from": "loop#1", "to": "body", "assume": "(< y n)", "range": {"startLine": 38, "startColumn": 5, "endLine": 38, "endColumn": 52}},
+        {"from": "loop#1", "to": "exit", "assume": "(not (< y n))", "range": {"startLine": 38, "startColumn": 5, "endLine": 38, "endColumn": 52}},
+        {"from": "body", "to": "loop", "assign": {"variable": "y", "term": "(+ y 1)"}, "range": {"startLine": 41, "startColumn": 5, "endLine": 41, "endColumn": 24}},
+        {"from": "exit", "to": "error#1", "assume": "(not (= y n))", "range": {"startLine": 29, "startColumn": 3, "endLine": 29, "endColumn": 20}}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "CFGSimple.core.st" "program Core;
+
+procedure Max(x : int, y : int, out m : int)
+spec {
+  ensures (int.ge(m, x));
+  ensures (int.ge(m, y));
+  ensures (m == x || m == y);
+}
+cfg entry {
+  entry: {
+    branch (int.ge(x, y)) goto then_branch else goto else_branch;
+  }
+  then_branch: {
+    m := x;
+    goto done;
+  }
+  else_branch: {
+    m := y;
+    goto done;
+  }
+  done: {
+    return;
+  }
+};
+
+procedure CountUp(n : int, out y : int)
+spec {
+  requires (int.ge(n, 0));
+  ensures (y == n);
+}
+cfg entry {
+  entry: {
+    y := 0;
+    goto loop;
+  }
+  @[loopInvariant = (int.le(y, n))]
+  loop: {
+    branch (int.lt(y, n)) goto body else goto done;
+  }
+  body: {
+    y := int.add(y, 1);
+    goto loop;
+  }
+  done: {
+    return;
+  }
+};
+"
+
+-- A call checks the callee's `requires`, assumes its `free requires` unchecked, and assumes its
+-- `ensures` after setting its outputs to arbitrary values. In the callee's own graph both
+-- `requires` are assumed. The call is in a loop that is left by an `exit`.
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Contract.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "Dec",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "m", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "start#1"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "less", "kind": "ensures", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 32}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "start#1", "assume": "(> n 0)", "range": {"startLine": 4, "startColumn": 3, "endLine": 4, "endColumn": 32}},
+        {"from": "start#1", "to": "$__s2u_l$_1", "assume": "(< n 100)", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 41}},
+        {"from": "$__s2u_l$_1", "to": "exit", "assign": {"variable": "m", "term": "(- n 1)"}, "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 22}},
+        {"from": "exit", "to": "error#0", "assume": "(not (< m n))", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 32}}
+      ]
+    },
+    {
+      "name": "Loop",
+      "variables": [
+        {"name": "k", "sort": "Int"},
+        {"name": "r", "sort": "Int"},
+        {"name": "$__callElimTmp_arg_0", "sort": "Int"},
+        {"name": "$__callElimTmp_r_1", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_blk$_6"},
+        {"id": "$__s2u_loop_entry$_2", "loopHead": true},
+        {"id": "$__s2u_ite$_5"},
+        {"id": "$__s2u_l$_3"},
+        {"id": "$__s2u_l$_3#1"},
+        {"id": "$__s2u_l$_3#2"},
+        {"id": "$__s2u_l$_3#3"},
+        {"id": "$__s2u_l$_3#4"},
+        {"id": "$__s2u_l$_3#5"},
+        {"id": "$__s2u_l$_3#6"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "pos_2", "kind": "requires", "range": {"startLine": 16, "startColumn": 7, "endLine": 16, "endColumn": 26}}},
+        {"id": "error#1", "error": {"label": "nonpos", "kind": "assert", "range": {"startLine": 19, "startColumn": 3, "endLine": 19, "endColumn": 33}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_blk$_6", "assume": "true"},
+        {"from": "$__s2u_blk$_6", "to": "$__s2u_loop_entry$_2", "assign": {"variable": "r", "term": "k"}, "range": {"startLine": 12, "startColumn": 3, "endLine": 12, "endColumn": 10}},
+        {"from": "$__s2u_loop_entry$_2", "to": "$__s2u_ite$_5", "assume": "true", "range": {"startLine": 14, "startColumn": 12, "endLine": 14, "endColumn": 16}},
+        {"from": "$__s2u_loop_entry$_2", "to": "$__s2u_l$_1", "assume": "(not true)", "range": {"startLine": 14, "startColumn": 12, "endLine": 14, "endColumn": 16}},
+        {"from": "$__s2u_ite$_5", "to": "$__s2u_l$_1", "assume": "(<= r 0)", "range": {"startLine": 15, "startColumn": 11, "endLine": 15, "endColumn": 23}},
+        {"from": "$__s2u_ite$_5", "to": "$__s2u_l$_3", "assume": "(not (<= r 0))", "range": {"startLine": 15, "startColumn": 11, "endLine": 15, "endColumn": 23}},
+        {"from": "$__s2u_l$_3", "to": "$__s2u_l$_3#1", "assign": {"variable": "$__callElimTmp_arg_0", "term": "r"}, "range": {"startLine": 16, "startColumn": 7, "endLine": 16, "endColumn": 26}},
+        {"from": "$__s2u_l$_3#1", "to": "$__s2u_l$_3#2", "assign": {"variable": "$__callElimTmp_r_1", "term": "r"}, "range": {"startLine": 16, "startColumn": 7, "endLine": 16, "endColumn": 26}},
+        {"from": "$__s2u_l$_3#2", "to": "error#0", "assume": "(not (> $__callElimTmp_arg_0 0))", "range": {"startLine": 16, "startColumn": 7, "endLine": 16, "endColumn": 26}},
+        {"from": "$__s2u_l$_3#2", "to": "$__s2u_l$_3#3", "assume": "true"},
+        {"from": "$__s2u_l$_3#3", "to": "$__s2u_l$_3#4", "assume": "(> $__callElimTmp_arg_0 0)", "range": {"startLine": 16, "startColumn": 7, "endLine": 16, "endColumn": 26}},
+        {"from": "$__s2u_l$_3#4", "to": "$__s2u_l$_3#5", "assume": "(< $__callElimTmp_arg_0 100)", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 41}},
+        {"from": "$__s2u_l$_3#5", "to": "$__s2u_l$_3#6", "havoc": ["r"], "range": {"startLine": 16, "startColumn": 7, "endLine": 16, "endColumn": 26}},
+        {"from": "$__s2u_l$_3#6", "to": "$__s2u_loop_entry$_2", "assume": "(< r $__callElimTmp_arg_0)", "range": {"startLine": 16, "startColumn": 7, "endLine": 16, "endColumn": 26}, "abstraction": "a call is replaced by the contract of the callee"},
+        {"from": "$__s2u_l$_1", "to": "error#1", "assume": "(not (<= r 0))", "range": {"startLine": 19, "startColumn": 3, "endLine": 19, "endColumn": 33}},
+        {"from": "$__s2u_l$_1", "to": "exit", "assume": "true"}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "Contract.core.st" "program Core;
+procedure Dec(n : int, out m : int)
+spec {
+  requires [pos]: int.gt(n, 0);
+  free requires [small]: int.lt(n, 100);
+  ensures [less]: int.lt(m, n);
+}
+{ m := int.sub(n, 1); };
+
+procedure Loop(k : int, out r : int)
+{
+  r := k;
+  done: {
+    while (true) {
+      if (int.le(r, 0)) { exit done; }
+      call Dec(r, out r);
+    }
+  }
+  assert [nonpos]: int.le(r, 0);
+};
+"
+
+/-! ## Rejected input -/
 
 /-- info: known limitation: the function 'f' is not supported yet -/
 #guard_msgs in
@@ -317,15 +628,6 @@ procedure P(s : string) { assert [s]: s == s; };
 #guard_msgs in
 #eval run "Polymorphic.core.st" "program Core;
 procedure P<a>(x : a) { assert [r]: x == x; };
-"
-
-/-- info: known limitation: the CFG body of procedure 'P' is not supported yet -/
-#guard_msgs in
-#eval run "Cfg.core.st" "program Core;
-procedure P(out y : int)
-cfg entry {
-  entry: { y := 1; return; }
-};
 "
 
 /--

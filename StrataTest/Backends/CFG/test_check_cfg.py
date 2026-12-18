@@ -21,7 +21,7 @@ EXPECTED = {
     "CountUp": {"reached": OK},
     "CountByTwo": {"nonneg": OK, "reached": BAD},
     "Old": {"incremented": OK, "changed": BAD},
-    "Calls": {"four": OK, "next": MAYBE},
+    "Calls": {"bigger": OK, "four": OK, "next": MAYBE},
     "Sorts": {"stored": OK, "wraps": OK, "positive": BAD},
 }
 
@@ -55,8 +55,6 @@ class CheckCfgTest(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("STRATA"), "STRATA names no Strata binary")
     def test_exported(self):
         for name, verdicts in EXPECTED.items():
-            if name == "Calls":  # Calls are not exported yet.
-                continue
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp) / f"{name}.cfg.json"
                 run = subprocess.run([os.environ["STRATA"], "coreToCfg", source(name), "--output", out],

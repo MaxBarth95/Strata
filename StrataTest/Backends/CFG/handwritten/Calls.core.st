@@ -8,7 +8,8 @@ spec {
 procedure Bigger(n : int, out result : int)
 spec {
   ensures [bigger]: int.gt(result, n);
-};
+}
+{ result := int.add(n, 1); };
 
 // Correct: the contract of Double is strong enough.
 procedure Strong(x : int, out y : int)
@@ -20,7 +21,8 @@ spec {
   call Double(y, out y);
 };
 
-// Not provable: the contract of Bigger allows other results than x + 1.
+// Not provable, though true: the contract of Bigger, which replaces its body at the call,
+// allows other results than x + 1. Double has no body: its contract is all there is.
 procedure Weak(x : int, out y : int)
 spec {
   ensures [next]: (y == int.add(x, 1));

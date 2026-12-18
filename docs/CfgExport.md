@@ -172,7 +172,8 @@ the contract of the callee. The graph then has more runs than the program:
 | `assert e` | An edge with `(not e)` to an error location, and an edge with `true` onward. Later checks do not assume `e`. |
 | Loop | A cycle. The loop is not cut. Its invariants are checked at the loop head like asserts. |
 | `decreases m` | Checks that `m` is not negative when an iteration starts and is smaller when it ends. |
-| Call | The contract of the callee: `requires` is checked and then assumed, outputs are set to arbitrary values, and `ensures` is assumed. Edges that lose information about the callee have `abstraction`. |
+| Call | The contract of the callee: `requires` is checked (kind `requires`) and then assumed, `free requires` is assumed, outputs are set to arbitrary values, and `ensures` is assumed. If the callee has a body, the edge that assumes its `ensures` has `abstraction`, as the body may do less than the contract allows. A callee without a body means its contract, so the edges are exact. |
+| `cfg` body | Its blocks, under their own labels. The invariants of a block, `@[loopInvariant = (e)]`, are checked each time the block is entered. |
 | Lemma | One graph with one edge to an error location. |
 | `Map K V` | `(Array K V)`. Two maps with equal entries are equal. |
 
@@ -191,13 +192,14 @@ the command line.
 
 The exporter checks the same properties as `strata verify`, including the checks it adds for built-in operations with
 preconditions, such as the divisor of `int.safeDiv`. Names it generates start with `$__`: locations named after blocks
-of the lowered program, the labels of unlabelled invariants and of measure checks, and variables for loop measures and
-nondeterministic branches. Location names carry no meaning.
+of the lowered program, the labels of unlabelled invariants and of measure checks, and variables for loop measures,
+nondeterministic branches, and the arguments of calls. Location names carry no meaning. The label of a `requires`
+checked at a call is the label of the `requires`, perhaps with a number appended; the label of an invariant of a `cfg`
+body is the block's label and the invariant's number.
 
 The exit code is 0 on success, 1 for a program that does not parse or type-check, 3 for an internal error, and 4 for a
 construct the exporter does not support yet. It does not support yet:
 
-- calls and procedures with a `cfg` body,
 - type declarations, axioms, `distinct`, and functions,
 - polymorphic procedures and lemmas,
 - `cover`,
