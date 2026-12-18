@@ -253,6 +253,7 @@ import StrataDDM
 
 /- Backends -/
 import Strata.Backends.CBMC
+import Strata.Backends.CFG.CoreToCfg
 
 /- SMT language — additional (can't go in aggregates due to cycles) -/
 import Strata.Languages.SMT.Denote

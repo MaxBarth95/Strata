@@ -513,7 +513,7 @@ def laurelFrontend : Strata.Cli.CliFrontend where
                    laurelPrintCommand, laurelToCoreCommand] }
 
 private def expectedCommandNames : List String :=
-  ["check", "coreToGoto", "diff",
+  ["check", "coreToCfg", "coreToGoto", "diff",
    "laurelAnalyze", "laurelAnalyzeBinary", "laurelAnalyzeToGoto",
    "laurelInterpret", "laurelInterpretBinary", "laurelParse",
    "laurelPrint", "laurelToCore", "print",

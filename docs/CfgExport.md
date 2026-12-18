@@ -7,7 +7,8 @@ reachable.
 The file is a graph, not a program in another language. There are no statements, scopes, contracts or calls, and no
 types to infer. A reader needs a JSON parser and an SMT-LIB term parser. It needs no knowledge of Strata.
 
-This document describes version 1. The exporter is under development; until it exists, the examples in
+This document describes version 1. Strata writes it with the `coreToCfg` command (see
+[Writing the format with Strata](#writing-the-format-with-strata)). The examples in
 [`StrataTest/Backends/CFG/handwritten`](../StrataTest/Backends/CFG/handwritten) are written by hand.
 
 ## Example
@@ -177,6 +178,32 @@ the contract of the callee. The graph then has more runs than the program:
 
 A model checker can prove a loop without a sufficient invariant, as the loop is still there. `strata verify` cuts loops and
 needs the invariant.
+
+## Writing the format with Strata
+
+```
+strataLaurel coreToCfg Program.core.st [--output Program.cfg.json]
+```
+
+writes one graph for each procedure with a body and each lemma. The `strataLaurel` executable is built by
+`lake build strataLaurel`. The output file is named after the input by default. `source` is the input path as given on
+the command line.
+
+The exporter checks the same properties as `strata verify`, including the checks it adds for built-in operations with
+preconditions, such as the divisor of `int.safeDiv`. Names it generates start with `$__`: locations named after blocks
+of the lowered program, the labels of unlabelled invariants and of measure checks, and variables for loop measures and
+nondeterministic branches. Location names carry no meaning.
+
+The exit code is 0 on success, 1 for a program that does not parse or type-check, 3 for an internal error, and 4 for a
+construct the exporter does not support yet. It does not support yet:
+
+- calls and procedures with a `cfg` body,
+- type declarations, axioms, `distinct`, and functions,
+- polymorphic procedures and lemmas,
+- `cover`,
+- variables of a type other than `bool`, `int`, `real`, bitvectors, and `Map`s of these.
+
+The message names the construct. Nothing is left out silently.
 
 ## Checking a file
 

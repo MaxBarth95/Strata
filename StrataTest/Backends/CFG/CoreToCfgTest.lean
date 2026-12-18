@@ -1,0 +1,340 @@
+/-
+  Copyright Strata Contributors
+
+  SPDX-License-Identifier: Apache-2.0 OR MIT
+-/
+module
+
+meta import Strata.Cli.CoreCommands
+meta import Strata.Backends.CFG.CoreToCfg
+
+/-! # `coreToCfg`: Strata Core as `cfg-smt` graphs
+
+The exact output for two example programs, and one test for each construct that the export
+rejects. `test_check_cfg.py` checks that exported graphs have the verdicts of the hand-written
+graphs in `handwritten/`. -/
+
+meta section
+
+/-- Export the Core program `text`, read as file `name`, and print the document or the failure. -/
+private def run (name text : String) : IO Unit := do
+  let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
+  let ictx := Lean.Parser.mkInputContext text name
+  match ← StrataDDM.readStrataText fm name text.toUTF8 with
+  | .dialect _ => throw (IO.userError "not a program")
+  | .program pgm =>
+    match ← CoreToCfg.exportProgram pgm ictx name with
+    | .ok json => IO.print json
+    | .error (.inputError m) => IO.println s!"input error: {m}"
+    | .error (.knownLimitation m) => IO.println s!"known limitation: {m}"
+    | .error (.internalError m) => IO.println s!"internal error: {m}"
+
+/-! ## Examples -/
+
+-- `Examples/SimpleProc.core.st` without its license header. Two `ensures`, no `old`: the inout
+-- parameter `g` is not read, so it gets no snapshot.
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "SimpleProc.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "Test",
+      "variables": [
+        {"name": "g", "sort": "Bool"},
+        {"name": "x", "sort": "Bool"},
+        {"name": "y", "sort": "Bool"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "Test_ensures_0", "kind": "ensures", "range": {"startLine": 4, "startColumn": 3, "endLine": 4, "endColumn": 20}}},
+        {"id": "error#1", "error": {"label": "Test_ensures_1", "kind": "ensures", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 20}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "exit", "assign": {"variable": "y", "term": "(or x x)"}, "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 15}},
+        {"from": "exit", "to": "error#0", "assume": "(not (= y x))", "range": {"startLine": 4, "startColumn": 3, "endLine": 4, "endColumn": 20}},
+        {"from": "exit", "to": "error#1", "assume": "(not (= x y))", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 20}}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "SimpleProc.core.st" "program Core;
+procedure Test(inout g : bool, x : bool, out y : bool)
+spec {
+  ensures (y == x);
+  ensures (x == y);
+}
+{
+  y := x || x;
+};
+"
+
+-- `Examples/LoopSimple.core.st` without its license header: a loop with a measure and two
+-- unlabelled invariants, and asserts after the loop.
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "LoopSimple.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "loopSimple",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "r", "sort": "Int"},
+        {"name": "sum", "sort": "Int"},
+        {"name": "i", "sort": "Int"},
+        {"name": "$__s2u_loop_measure$_3", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_before_loop$_8"},
+        {"id": "$__s2u_before_loop$_8#1"},
+        {"id": "$__s2u_before_loop$_8#2"},
+        {"id": "$__s2u_before_loop$_8#3"},
+        {"id": "$__s2u_loop_entry$_2", "loopHead": true},
+        {"id": "$__s2u_loop_entry$_2#1"},
+        {"id": "$__s2u_loop_entry$_2#2"},
+        {"id": "$__s2u_loop_entry$_2#3"},
+        {"id": "$__s2u_loop_entry$_2#4"},
+        {"id": "$__s2u_loop_entry$_2#5"},
+        {"id": "$__s2u_l$_5"},
+        {"id": "$__s2u_l$_5#1"},
+        {"id": "$__s2u_measure_decrease$_4"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "$__s2u_l$_1#1"},
+        {"id": "$__s2u_l$_1#2"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "$__s2u_inv$_6", "kind": "invariant", "range": {"startLine": 15, "startColumn": 15, "endLine": 15, "endColumn": 27}}},
+        {"id": "error#1", "error": {"label": "$__s2u_inv$_7", "kind": "invariant", "range": {"startLine": 16, "startColumn": 16, "endLine": 16, "endColumn": 60}}},
+        {"id": "error#2", "error": {"label": "measure_lb_$__s2u_loop_measure$_3", "kind": "measure", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}}},
+        {"id": "error#3", "error": {"label": "measure_decrease_$__s2u_loop_measure$_3", "kind": "measure", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}}},
+        {"id": "error#4", "error": {"label": "sum_assert", "kind": "assert", "range": {"startLine": 21, "startColumn": 3, "endLine": 21, "endColumn": 71}}},
+        {"id": "error#5", "error": {"label": "neg_cond", "kind": "assert", "range": {"startLine": 22, "startColumn": 3, "endLine": 22, "endColumn": 31}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_before_loop$_8", "assume": "(>= n 0)", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 27}},
+        {"from": "$__s2u_before_loop$_8", "to": "$__s2u_before_loop$_8#1", "havoc": ["sum"], "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 17}},
+        {"from": "$__s2u_before_loop$_8#1", "to": "$__s2u_before_loop$_8#2", "havoc": ["i"], "range": {"startLine": 9, "startColumn": 3, "endLine": 9, "endColumn": 15}},
+        {"from": "$__s2u_before_loop$_8#2", "to": "$__s2u_before_loop$_8#3", "assign": {"variable": "sum", "term": "0"}, "range": {"startLine": 11, "startColumn": 3, "endLine": 11, "endColumn": 12}},
+        {"from": "$__s2u_before_loop$_8#3", "to": "$__s2u_loop_entry$_2", "assign": {"variable": "i", "term": "0"}, "range": {"startLine": 12, "startColumn": 3, "endLine": 12, "endColumn": 10}},
+        {"from": "$__s2u_loop_entry$_2", "to": "error#0", "assume": "(not (<= i n))", "range": {"startLine": 15, "startColumn": 15, "endLine": 15, "endColumn": 27}},
+        {"from": "$__s2u_loop_entry$_2", "to": "$__s2u_loop_entry$_2#1", "assume": "true"},
+        {"from": "$__s2u_loop_entry$_2#1", "to": "error#1", "assume": "(not (= (div (* i (- i 1)) 2) sum))", "range": {"startLine": 16, "startColumn": 16, "endLine": 16, "endColumn": 60}},
+        {"from": "$__s2u_loop_entry$_2#1", "to": "$__s2u_loop_entry$_2#2", "assume": "true"},
+        {"from": "$__s2u_loop_entry$_2#2", "to": "$__s2u_loop_entry$_2#3", "havoc": ["$__s2u_loop_measure$_3"]},
+        {"from": "$__s2u_loop_entry$_2#3", "to": "$__s2u_loop_entry$_2#4", "assume": "(= $__s2u_loop_measure$_3 (- n i))", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
+        {"from": "$__s2u_loop_entry$_2#4", "to": "error#2", "assume": "(not (not (< $__s2u_loop_measure$_3 0)))", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
+        {"from": "$__s2u_loop_entry$_2#4", "to": "$__s2u_loop_entry$_2#5", "assume": "true"},
+        {"from": "$__s2u_loop_entry$_2#5", "to": "$__s2u_l$_5", "assume": "(< i n)", "range": {"startLine": 13, "startColumn": 9, "endLine": 13, "endColumn": 21}},
+        {"from": "$__s2u_loop_entry$_2#5", "to": "$__s2u_l$_1", "assume": "(not (< i n))", "range": {"startLine": 13, "startColumn": 9, "endLine": 13, "endColumn": 21}},
+        {"from": "$__s2u_l$_5", "to": "$__s2u_l$_5#1", "assign": {"variable": "sum", "term": "(+ sum i)"}, "range": {"startLine": 18, "startColumn": 5, "endLine": 18, "endColumn": 28}},
+        {"from": "$__s2u_l$_5#1", "to": "$__s2u_measure_decrease$_4", "assign": {"variable": "i", "term": "(+ i 1)"}, "range": {"startLine": 19, "startColumn": 5, "endLine": 19, "endColumn": 24}},
+        {"from": "$__s2u_measure_decrease$_4", "to": "error#3", "assume": "(not (< (- n i) $__s2u_loop_measure$_3))", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
+        {"from": "$__s2u_measure_decrease$_4", "to": "$__s2u_loop_entry$_2", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "error#4", "assume": "(not (= (div (* n (- n 1)) 2) sum))", "range": {"startLine": 21, "startColumn": 3, "endLine": 21, "endColumn": 71}},
+        {"from": "$__s2u_l$_1", "to": "$__s2u_l$_1#1", "assume": "true"},
+        {"from": "$__s2u_l$_1#1", "to": "error#5", "assume": "(not (= i n))", "range": {"startLine": 22, "startColumn": 3, "endLine": 22, "endColumn": 31}},
+        {"from": "$__s2u_l$_1#1", "to": "$__s2u_l$_1#2", "assume": "true"},
+        {"from": "$__s2u_l$_1#2", "to": "exit", "assign": {"variable": "r", "term": "sum"}, "range": {"startLine": 23, "startColumn": 3, "endLine": 23, "endColumn": 12}}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "LoopSimple.core.st" "program Core;
+
+procedure loopSimple (n: int, out r: int)
+spec {
+  requires (int.ge(n, 0));
+}
+{
+  var sum : int;
+  var i : int;
+
+  sum := 0;
+  i := 0;
+  while(int.lt(i, n))
+    decreases int.sub(n, i)
+    invariant int.le(i, n)
+    invariant (int.div(int.mul(i, int.sub(i, 1)), 2) == sum)
+  {
+    sum := int.add(sum, i);
+    i := int.add(i, 1);
+  }
+  assert [sum_assert]: (int.div(int.mul(n, int.sub(n, 1)), 2) == sum);
+  assert [neg_cond]: (i == n);
+  r := sum;
+};
+"
+
+-- `old`, a nondeterministic branch, `assume`, a labelled block with `exit`, a free `ensures`
+-- (not checked) and a checked division, whose divisor `precondElim` checks.
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Features.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "P",
+      "variables": [
+        {"name": "g", "sort": "Int"},
+        {"name": "d", "sort": "Int"},
+        {"name": "|old g|", "sort": "Int"},
+        {"name": "$__s2u_nondet_ite$_7", "sort": "Bool"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "start#1"},
+        {"id": "$__s2u_ite$_8"},
+        {"id": "$__s2u_ite$_8#1"},
+        {"id": "$__s2u_l$_5"},
+        {"id": "$__s2u_l$_6"},
+        {"id": "$__s2u_ite$_3"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "$__s2u_l$_1#1"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "set_g_calls_Int.SafeDiv_0", "kind": "assert", "range": {"startLine": 12, "startColumn": 5, "endLine": 12, "endColumn": 41}}},
+        {"id": "error#1", "error": {"label": "grows", "kind": "ensures", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 37}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "start#1", "assign": {"variable": "|old g|", "term": "g"}},
+        {"from": "start#1", "to": "$__s2u_ite$_8", "assume": "(> d 0)", "range": {"startLine": 4, "startColumn": 3, "endLine": 4, "endColumn": 32}},
+        {"from": "$__s2u_ite$_8", "to": "$__s2u_ite$_8#1", "havoc": ["$__s2u_nondet_ite$_7"]},
+        {"from": "$__s2u_ite$_8#1", "to": "$__s2u_l$_5", "assume": "$__s2u_nondet_ite$_7"},
+        {"from": "$__s2u_ite$_8#1", "to": "$__s2u_l$_6", "assume": "(not $__s2u_nondet_ite$_7)"},
+        {"from": "$__s2u_l$_5", "to": "$__s2u_ite$_3", "assign": {"variable": "g", "term": "(+ g 1)"}, "range": {"startLine": 9, "startColumn": 10, "endLine": 9, "endColumn": 29}},
+        {"from": "$__s2u_l$_6", "to": "$__s2u_ite$_3", "assume": "(>= g 0)", "range": {"startLine": 9, "startColumn": 39, "endLine": 9, "endColumn": 59}},
+        {"from": "$__s2u_ite$_3", "to": "exit", "assume": "(> g 10)", "range": {"startLine": 11, "startColumn": 9, "endLine": 11, "endColumn": 22}},
+        {"from": "$__s2u_ite$_3", "to": "$__s2u_l$_1", "assume": "(not (> g 10))", "range": {"startLine": 11, "startColumn": 9, "endLine": 11, "endColumn": 22}},
+        {"from": "$__s2u_l$_1", "to": "error#0", "assume": "(not (not (= d 0)))", "range": {"startLine": 12, "startColumn": 5, "endLine": 12, "endColumn": 41}},
+        {"from": "$__s2u_l$_1", "to": "$__s2u_l$_1#1", "assume": "true"},
+        {"from": "$__s2u_l$_1#1", "to": "exit", "assign": {"variable": "g", "term": "(+ g (div 10 d))"}, "range": {"startLine": 12, "startColumn": 5, "endLine": 12, "endColumn": 41}},
+        {"from": "exit", "to": "error#1", "assume": "(not (>= g |old g|))", "range": {"startLine": 6, "startColumn": 3, "endLine": 6, "endColumn": 37}}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "Features.core.st" "program Core;
+procedure P(inout g : int, d : int)
+spec {
+  requires [pos]: int.gt(d, 0);
+  free ensures [free_post]: (g == 0);
+  ensures [grows]: int.ge(g, old g);
+}
+{
+  if * { g := int.add(g, 1); } else { assume int.ge(g, 0); }
+  outer: {
+    if (int.gt(g, 10)) { exit outer; }
+    g := int.add(g, int.safeDiv(10, d));
+  }
+};
+"
+
+-- A lemma is one edge to an error location.
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Lemma.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "plus_zero",
+      "variables": [],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "error#0", "error": {"label": "plus_zero", "kind": "lemma", "range": {"startLine": 2, "startColumn": 1, "endLine": 2, "endColumn": 49}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "error#0", "assume": "(not (forall ((x Int)) (= (+ x 0) x)))", "range": {"startLine": 2, "startColumn": 1, "endLine": 2, "endColumn": 49}}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "Lemma.core.st" "program Core;
+lemma [plus_zero] (x : int): int.add(x, 0) == x;
+"
+
+/-! ## Rejected input -/
+
+/-- info: known limitation: a call in procedure 'P' is not supported yet -/
+#guard_msgs in
+#eval run "Call.core.st" "program Core;
+procedure Q(out y : int) spec { ensures int.gt(y, 0); };
+procedure P(out z : int) { call Q(out z); };
+"
+
+/-- info: known limitation: the function 'f' is not supported yet -/
+#guard_msgs in
+#eval run "Function.core.st" "program Core;
+function f(x : int) : int { int.add(x, 1) }
+procedure P(out y : int) { y := f(1); };
+"
+
+/-- info: known limitation: the axiom 'a' is not supported yet -/
+#guard_msgs in
+#eval run "Axiom.core.st" "program Core;
+axiom [a]: true;
+"
+
+/-- info: known limitation: 'cover' ('c') is not supported yet -/
+#guard_msgs in
+#eval run "Cover.core.st" "program Core;
+procedure P(x : int) { cover [c]: int.gt(x, 0); };
+"
+
+/-- info: known limitation: type 'string' (variable 's' in 'P') is not supported yet -/
+#guard_msgs in
+#eval run "String.core.st" "program Core;
+procedure P(s : string) { assert [s]: s == s; };
+"
+
+/-- info: known limitation: the polymorphic procedure 'P' is not supported yet -/
+#guard_msgs in
+#eval run "Polymorphic.core.st" "program Core;
+procedure P<a>(x : a) { assert [r]: x == x; };
+"
+
+/-- info: known limitation: the CFG body of procedure 'P' is not supported yet -/
+#guard_msgs in
+#eval run "Cfg.core.st" "program Core;
+procedure P(out y : int)
+cfg entry {
+  entry: { y := 1; return; }
+};
+"
+
+/--
+info: input error: TypeError.core.st(2, (23-45)) ❌ Type checking error.
+Procedure 'P': Impossible to unify int with bool.
+-/
+#guard_msgs in
+#eval run "TypeError.core.st" "program Core;
+procedure P(x : int) { assert [t]: x == true; };
+"
+
+end

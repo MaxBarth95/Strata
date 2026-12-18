@@ -19,6 +19,7 @@ public import Strata.Languages.Core.SarifOutput
 public import Strata.Pipeline.Context
 public import Strata.Transform.ProcedureInlining
 public import Strata.Backends.CBMC.GOTO.CoreToCProverGOTO
+public import Strata.Backends.CFG.CoreToCfg
 public import StrataDDM.Util.IO
 public import Strata.SimpleAPI
 public import StrataDDM.BuiltinDialects
@@ -232,6 +233,34 @@ def coreToGotoCommand (dialects : LoadedDialects) : Command where
     catch e =>
       exitFailure s!"coreToGoto: {e}"
     IO.println s!"Written {symTabFile} and {gotoFile}"
+
+def coreToCfgCommand (dialects : LoadedDialects) : Command where
+  name := "coreToCfg"
+  args := [ "file" ]
+  flags := [
+    includeFlag,
+    { name := "output", help := "The output file (default: the input file name with `.cfg.json` \
+               in place of `.core.st`, in the current directory).",
+      takesArg := .arg "file" }]
+  help := "Write the procedures and lemmas of a Strata Core program (.core.st) as control-flow \
+           graphs with SMT-LIB formulas (cfg-smt JSON, see docs/CfgExport.md)."
+  callback := fun v pflags => do
+    let file := v[0]
+    unless file.endsWith ".core.st" do
+      exitCmdFailure "coreToCfg" s!"Expected a .core.st file, got {file}."
+    let output := (pflags.getString "output").getD
+      s!"{deriveBaseName [".core.st"] file}.cfg.json"
+    let fm ← pflags.buildDialectFileMap dialects
+    let (pgm, ictx) ← try readStrataProgram fm file
+      catch e => exitFailure s!"coreToCfg: {e}"
+    match ← CoreToCfg.exportProgram pgm ictx file with
+    | .ok json =>
+      if let some dir := (System.FilePath.mk output).parent then IO.FS.createDirAll dir
+      IO.FS.writeFile output json
+      IO.println s!"Written {output}"
+    | .error (.inputError message) => exitFailure s!"coreToCfg: {message}"
+    | .error (.knownLimitation message) => exitKnownLimitation s!"coreToCfg: {message}"
+    | .error (.internalError message) => exitInternalError s!"coreToCfg: {message}"
 
 def transformCommand (dialects : LoadedDialects) : Command where
   name := "transform"
@@ -601,7 +630,8 @@ def buildCommandGroups (backends : List SolverBackend := [])
   [ { name := "Core"
       commands := [verifyCommand dialects extraFlags checkOptions resolver
                      (dispatchBackend backends),
-                   transformCommand dialects, coreToGotoCommand dialects, checkCommand dialects,
+                   transformCommand dialects, coreToGotoCommand dialects, coreToCfgCommand dialects,
+                   checkCommand dialects,
                    toIonCommand dialects,
                    printCommand dialects, diffCommand dialects]
       commonFlags := [includeFlag] } ] ++
@@ -620,7 +650,7 @@ def buildCommandMap (backends : List SolverBackend := [])
   (buildCommandList backends resolver frontends).foldl (init := {}) fun m c => m.insert c.name c
 
 private def expectedCommandNames : List String :=
-  ["check", "coreToGoto", "diff", "print", "toIon", "transform", "verify"]
+  ["check", "coreToCfg", "coreToGoto", "diff", "print", "toIon", "transform", "verify"]
 
 private def commandNames (backends : List SolverBackend := []) : List String :=
   (buildCommandList backends).map (·.name) |>.mergeSort (· < ·)

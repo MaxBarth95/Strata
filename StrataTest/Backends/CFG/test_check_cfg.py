@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # Copyright Strata Contributors
 # SPDX-License-Identifier: Apache-2.0 OR MIT
-"""Tests check_cfg.py on the hand-written graphs and on malformed ones. Run with `python3 test_check_cfg.py`."""
+"""Tests check_cfg.py on the hand-written graphs and on malformed ones, and, when the environment variable STRATA
+names a Strata binary with the `coreToCfg` command (such as `.lake/build/bin/strataLaurel`), that the graphs it
+exports from the sources of the hand-written graphs have the same verdicts. Run with `python3 test_check_cfg.py`."""
 import copy
 import json
+import os
 import re
 import subprocess
 import sys
@@ -27,13 +30,18 @@ def load(name):
     return json.loads((HERE / "handwritten" / f"{name}.cfg.json").read_text())
 
 
-def check(data):
-    """Exit code and verdict per label of check_cfg.py on `data`."""
+def check(data, *args):
+    """Exit code and verdict per label of check_cfg.py, with the arguments `args`, on `data`."""
     with tempfile.NamedTemporaryFile("w", suffix=".cfg.json") as f:
         json.dump(data, f)
         f.flush()
-        run = subprocess.run([sys.executable, HERE / "check_cfg.py", f.name], capture_output=True, text=True)
+        run = subprocess.run([sys.executable, HERE / "check_cfg.py", *args, f.name], capture_output=True, text=True)
     return run.returncode, dict(re.findall(r"\[(.*)\]: (.*)", run.stdout))
+
+
+def source(name):
+    """The Core program of the hand-written graph `name`."""
+    return HERE / ("../../../Examples" if name == "SimpleProc" else "handwritten") / f"{name}.core.st"
 
 
 class CheckCfgTest(unittest.TestCase):
@@ -43,6 +51,20 @@ class CheckCfgTest(unittest.TestCase):
             with self.subTest(name):
                 code = 1 if BAD in verdicts.values() else 2 if MAYBE in verdicts.values() else 0
                 self.assertEqual(check(load(name)), (code, verdicts))
+
+    @unittest.skipUnless(os.environ.get("STRATA"), "STRATA names no Strata binary")
+    def test_exported(self):
+        for name, verdicts in EXPECTED.items():
+            if name == "Calls":  # Calls are not exported yet.
+                continue
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / f"{name}.cfg.json"
+                run = subprocess.run([os.environ["STRATA"], "coreToCfg", source(name), "--output", out],
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                code = 1 if BAD in verdicts.values() else 2 if MAYBE in verdicts.values() else 0
+                # Exported graphs take more edges per statement than the hand-written ones.
+                self.assertEqual(check(json.loads(out.read_text()), "--bound", "40"), (code, verdicts))
 
     def test_document_example(self):
         text = (HERE / "../../../docs/CfgExport.md").read_text()
