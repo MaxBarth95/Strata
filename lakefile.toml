@@ -22,6 +22,14 @@ rev = "v4.34.0"
 name = "Strata"
 moreLeancArgs = ["-fbracket-depth=512"]
 
+# The fingerprint of the Lean verification modes' environment (`StrataLeanVCGenFingerprint.lean`).
+# It lies outside `Strata`, and needs `EnvClosure` so that every module of that environment is
+# built before it and a change to one of them rebuilds it.
+[[lean_lib]]
+name = "StrataLeanVCGenFingerprint"
+roots = ["StrataLeanVCGenFingerprint"]
+needs = ["+Strata.Languages.Core.Monadic.LeanVCGen.EnvClosure"]
+
 # Editor syntax-highlighting generator, factored out of `editors/GenSyntax.lean`
 # so `StrataTest.EditorSyntaxFreshness` can reuse it for the freshness check.
 # `srcDir` points at `editors/` so the module resolves to `editors/CoreSyntaxGen.lean`.
