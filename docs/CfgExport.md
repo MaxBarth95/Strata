@@ -135,6 +135,22 @@ Every edge has exactly one of `assume`, `assign` and `havoc`.
 - The name of a variable is spelled the same way everywhere in a graph, including the bars of a quoted symbol such as
   `|old g|`.
 
+#### Symbols new in SMT-LIB 2.7
+
+A reader whose term parser only knows SMT-LIB 2.6 must translate these. Files that `coreToCfg` writes use these and no
+other symbols that are new in 2.7. In the table, `x` and `y` have sort `(_ BitVec n)` and `i` has sort `Int`.
+
+| Symbol | Meaning | Written with SMT-LIB 2.6 |
+|---|---|---|
+| `(bvsaddo x y)` | the signed sum overflows | `(not (= ((_ sign_extend 1) (bvadd x y)) (bvadd ((_ sign_extend 1) x) ((_ sign_extend 1) y))))` |
+| `(bvssubo x y)` | the signed difference overflows | as `bvsaddo`, with `bvsub` |
+| `(bvsmulo x y)` | the signed product overflows | as `bvsaddo`, with `bvmul` and `(_ sign_extend n)` |
+| `(ubv_to_int x)` | `x` read as an unsigned number | no 2.6 symbol; z3 and cvc5 also accept `(bv2nat x)` |
+| `(sbv_to_int x)` | `x` read as a signed number | `(ite (bvslt x (_ bv0 n)) (- (ubv_to_int x) 2^n) (ubv_to_int x))`, with `2^n` as a numeral |
+| `((_ int_to_bv n) i)` | `i` modulo 2^n | no 2.6 symbol; z3 and cvc5 also accept `((_ int2bv n) i)` |
+
+Strata's other overflow checks (negation, signed division, the unsigned ones) are written with SMT-LIB 2.6 operators.
+
 ## Meaning
 
 A **state** assigns a value to each variable. A **run** starts in the `initial` location with arbitrary values and
