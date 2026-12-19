@@ -17,14 +17,26 @@ graphs in `handwritten/`. -/
 meta section
 
 /-- Export the Core program `text`, read as file `name`, and print the document or the failure. -/
-private def run (name text : String) : IO Unit := do
+private def run (name text : String) (heapApi : Bool := false) (summary : Bool := false) :
+    IO Unit := do
   let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
   let ictx := Lean.Parser.mkInputContext text name
   match ← StrataDDM.readStrataText fm name text.toUTF8 with
   | .dialect _ => throw (IO.userError "not a program")
   | .program pgm =>
-    match ← CoreToCfg.exportProgram pgm ictx name with
-    | .ok json => IO.print json
+    match ← CoreToCfg.exportProgram pgm ictx name heapApi with
+    | .ok json =>
+      if !summary then IO.print json else
+      -- The names of the graphs and the number of declarations and axioms.
+      match Lean.Json.parse json with
+      | .error e => IO.println s!"not JSON: {e}"
+      | .ok j =>
+        let decls := ((j.getObjValD "declarations").getArr?.toOption.getD #[]).size
+        IO.println s!"declarations: {decls}"
+        for g in (j.getObjValD "graphs").getArr?.toOption.getD #[] do
+          let name := (g.getObjValD "name").getStr?.toOption.getD "?"
+          let axioms := ((g.getObjValD "axioms").getArr?.toOption.getD #[]).size
+          IO.println s!"graph {name}: {axioms} axioms"
     | .error (.inputError m) => IO.println s!"input error: {m}"
     | .error (.knownLimitation m) => IO.println s!"known limitation: {m}"
     | .error (.internalError m) => IO.println s!"internal error: {m}"
@@ -840,6 +852,22 @@ info: {
 #guard_msgs in
 #eval run "Polymorphic.core.st" "program Core;
 procedure P<a>(x : a, y : a) { assert [r]: x == y; };
+"
+
+/-! ## The heap API
+
+With `heapApi`, the heap API is elaborated to ordinary Core, as for `strata verify --heap-api on`,
+and its declarations are exported like any other. -/
+
+/--
+info: declarations: 15
+graph check: 2 axioms
+-/
+#guard_msgs in
+#eval run "FootprintUnion.core.st" (heapApi := true) (summary := true) "program Core;
+procedure check(inout h : Heap, A : Locs, B : Locs) {
+  assert [commutes]: Locs.union(A,B) == Locs.union(B,A);
+};
 "
 
 /-! ## Rejected input -/

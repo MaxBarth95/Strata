@@ -38,8 +38,8 @@ program (`encodeTerms`, `renderProgram`). The phases after the export's own are 
 
 ### Not supported yet
 
-`cover`, the heap API, a variable declared with two types in one procedure, and a lambda or a
-string of another dialect in a program with a `cfg` body. Each is rejected as a known
+`cover`, a variable declared with two types in one procedure, and a lambda or a string of
+another dialect inside a `cfg` body. Each is rejected as a known
 limitation that names it, rather than dropped.
 -/
 
@@ -686,17 +686,43 @@ def phasesBefore : List Core.PipelinePhase :=
   [Strata.Core.passTypeCheck Core.VerifyOptions.quiet, Strata.Core.passEraseAscriptions,
    Strata.Core.passCallElim]
 
-/-- The phases run after `cfgInvariantsToAsserts`: the checks of the preconditions of built-in
-    operations such as `int.safeDiv` (`precondElim`). -/
-def phasesAfter (hasCfgBodies : Bool) : List Core.PipelinePhase :=
+/-- The phases of `strata verify` run after `cfgInvariantsToAsserts` that keep loops: the checks
+    of the preconditions of built-in operations such as `int.safeDiv` (`precondElim`), and the
+    phases that make the program first-order and monomorphic, so that the SMT encoder takes it.
+    `firstOrderPhases` and `separateVarNames` follow. -/
+def phasesAfter : List Core.PipelinePhase :=
   [Strata.Core.passTermCheck, Strata.Core.passPrecondElim, Strata.Core.passSeqTotalize,
    Strata.Core.passGenOpaqueTypeParams, Strata.Core.passMonomorphizeFunctions,
-   Strata.Core.passRecursiveAxioms] ++
-  -- Lambda lifting and the translation of strings refuse `cfg` bodies.
-  (if hasCfgBodies then [] else
-    [Strata.Core.passBetaReduce, Strata.Core.passLambdaLift]) ++
-  [Strata.Core.passSeparateVarNames] ++
-  (if hasCfgBodies then [] else [Strata.Core.passStringsToSmt])
+   Strata.Core.passRecursiveAxioms]
+
+/-- The phases that remove lambdas and strings of other dialects. They do not take `cfg`
+    bodies, so they run with them set aside (`withCfgBodiesAside`). -/
+def firstOrderPhases : List Core.PipelinePhase :=
+  [Strata.Core.passBetaReduce, Strata.Core.passLambdaLift, Strata.Core.passStringsToSmt]
+
+/-- `run` applied to `p` with each `cfg` body set aside: the procedure is given to `run` without
+    a body, and gets its body back afterwards. So `run` rewrites functions, contracts and
+    structured bodies, but not `cfg` bodies. -/
+def withCfgBodiesAside {ε σ : Type} (p : Program)
+    (run : Program → IO (Except ε (Program × σ))) : IO (Except ε (Program × σ)) := do
+  let aside : List (String × Procedure.Body) := p.decls.filterMap fun d => match d with
+    | .proc q _ => match q.body with
+      | .cfg .. => some (q.header.name.name, q.body)
+      | _ => none
+    | _ => none
+  if aside.isEmpty then return ← run p
+  let stripped := { p with decls := p.decls.map fun d => match d with
+    | .proc q md =>
+      if aside.any (·.1 == q.header.name.name) then .proc { q with body := .abstract } md else d
+    | d => d }
+  match ← run stripped with
+  | .error e => return .error e
+  | .ok (p', st) =>
+    return .ok ({ p' with decls := p'.decls.map fun d => match d with
+      | .proc q md => match aside.lookup q.header.name.name with
+        | some body => .proc { q with body } md
+        | none => d
+      | d => d }, st)
 
 /-- `p` with the loop invariants of each `cfg` body, `@[loopInvariant = (e)]` on a block, as
     asserts at the start of the block, labelled `cfgInvariantPrefix ++ "<block>_<i>"`. The loop
@@ -725,10 +751,11 @@ def cfgInvariantsToAsserts (p : Program) : Except Failure Program := do
   return { p with decls }
 
 /-- The `cfg-smt` document of the Core program `pgm`, read from `source` with input context
-    `ictx`. -/
+    `ictx`. With `heapApi`, the program may use the heap API, which is elaborated to ordinary
+    Core as for `strata verify --heap-api on`. -/
 def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
-    (source : String) : IO (Except Failure String) := do
-  let program ← match Strata.strataProgramToCore pgm ictx with
+    (source : String) (heapApi : Bool := false) : IO (Except Failure String) := do
+  let program ← match Strata.strataProgramToCore pgm ictx (heapApi := heapApi) with
     | .error msg => return .error (.inputError msg)
     | .ok p => pure p
   let errorOf (e : Strata.Message) : Failure :=
@@ -742,13 +769,16 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
   let program ← match cfgInvariantsToAsserts program with
     | .ok p => pure p
     | .error e => return .error e
-  let hasCfgBodies := program.decls.any fun d => match d with
-    | .proc p _ => match p.body with
-      | .cfg .. => true
-      | _ => false
-    | _ => false
+  let (program, state) ← match ← (Core.runTransforms program phasesAfter state).toBaseIO with
+    | .ok r => pure r
+    | .error e => return .error (errorOf e)
+  let firstOrder ← withCfgBodiesAside program fun p =>
+    (Core.runTransforms p firstOrderPhases state).toBaseIO
+  let (program, state) ← match firstOrder with
+    | .ok r => pure r
+    | .error e => return .error (errorOf e)
   let (program, state) ←
-    match ← (Core.runTransforms program (phasesAfter hasCfgBodies) state).toBaseIO with
+    match ← (Core.runTransforms program [Strata.Core.passSeparateVarNames] state).toBaseIO with
     | .ok r => pure r
     | .error e => return .error (errorOf e)
   let E ← match programEnv state.factory program with

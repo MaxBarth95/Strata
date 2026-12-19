@@ -241,7 +241,9 @@ def coreToCfgCommand (dialects : LoadedDialects) : Command where
     includeFlag,
     { name := "output", help := "The output file (default: the input file name with `.cfg.json` \
                in place of `.core.st`, in the current directory).",
-      takesArg := .arg "file" }]
+      takesArg := .arg "file" },
+    { name := "heap-api", help := "Enable the Core heap API (default: off), as in `verify`.",
+      takesArg := .arg "on|off" }]
   help := "Write the procedures and lemmas of a Strata Core program (.core.st) as control-flow \
            graphs with SMT-LIB formulas (cfg-smt JSON, see docs/CfgExport.md)."
   callback := fun v pflags => do
@@ -251,9 +253,10 @@ def coreToCfgCommand (dialects : LoadedDialects) : Command where
     let output := (pflags.getString "output").getD
       s!"{deriveBaseName [".core.st"] file}.cfg.json"
     let fm ← pflags.buildDialectFileMap dialects
-    let (pgm, ictx) ← try readStrataProgram fm file
+    let heapApi ← parseHeapApiFlag pflags false
+    let (pgm, ictx) ← try readStrataProgramHinted fm file heapApi
       catch e => exitFailure s!"coreToCfg: {e}"
-    match ← CoreToCfg.exportProgram pgm ictx file with
+    match ← CoreToCfg.exportProgram pgm ictx file heapApi with
     | .ok json =>
       if let some dir := (System.FilePath.mk output).parent then IO.FS.createDirAll dir
       IO.FS.writeFile output json

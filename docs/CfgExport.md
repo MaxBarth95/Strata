@@ -223,12 +223,13 @@ needs the invariant.
 ## Writing the format with Strata
 
 ```
-strataLaurel coreToCfg Program.core.st [--output Program.cfg.json]
+strataLaurel coreToCfg Program.core.st [--output Program.cfg.json] [--heap-api on|off]
 ```
 
 writes one graph for each procedure with a body and each lemma. The `strataLaurel` executable is built by
 `lake build strataLaurel`. The output file is named after the input by default. `source` is the input path as given on
-the command line.
+the command line. `--heap-api on` admits the heap API, as for `strata verify --heap-api on`: it is elaborated to ordinary
+Core, whose types, functions and axioms are exported like any other.
 
 The exporter checks the same properties as `strata verify`, including the checks it adds for built-in operations with
 preconditions, such as the divisor of `int.safeDiv`. Names it generates start with `$__`: locations named after blocks
@@ -246,10 +247,9 @@ that fully yet: it also refuses these constructs, which `strata verify` handles,
 removed:
 
 - `cover` (the format has no location kind for it yet),
-- programs that need the heap API (`strata verify --heap-api on`),
 - a variable declared twice with different types in one procedure,
-- a lambda or a string of a dialect other than Core in a program with a `cfg` body: the phases that remove them do not
-  take `cfg` bodies.
+- a lambda or a string of a dialect other than Core inside a `cfg` body: the phases that remove them do not take `cfg`
+  bodies, so they run with these bodies set aside.
 
 ## Checking a file
 
