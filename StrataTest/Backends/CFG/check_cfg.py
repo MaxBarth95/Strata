@@ -19,6 +19,12 @@ import sys
 
 KINDS = {"assert", "requires", "ensures", "invariant", "measure", "lemma"}
 RANGE = {"startLine", "startColumn", "endLine", "endColumn"}
+# The fields of each object. A reader rejects a field it does not know, as it may change the meaning.
+FIELDS = {"file": {"format", "version", "source", "declarations", "graphs"},
+          "graph": {"name", "variables", "axioms", "initial", "locations", "edges"}, "variable": {"name", "sort"},
+          "location": {"id", "loopHead", "error", "cover"}, "error": {"label", "kind", "range"},
+          "cover": {"label", "range"}, "edge": {"from", "to", "assume", "assign", "havoc", "range", "abstraction"},
+          "assign": {"variable", "term"}}
 
 
 class Malformed(Exception):
@@ -30,6 +36,10 @@ def require(condition, message):
         raise Malformed(message)
 
 
+def check_fields(obj, kind, where):
+    require(isinstance(obj, dict) and set(obj) <= FIELDS[kind], f"{where}: unknown field in {kind}")
+
+
 def check_range(owner, where):
     if "range" in owner:
         require(set(owner["range"]) == RANGE, f"{where}: malformed range")
@@ -38,7 +48,10 @@ def check_range(owner, where):
 
 def check_graph(graph):
     """The structural rules. Sorts and symbols are checked by z3 when it reads the query."""
+    check_fields(graph, "graph", "graph")
     name = graph["name"]
+    for v in graph["variables"]:
+        check_fields(v, "variable", name)
     ids = [loc["id"] for loc in graph["locations"]]
     variables = [v["name"] for v in graph["variables"]]
     require(len(ids) == len(set(ids)), f"{name}: duplicate location")
@@ -47,6 +60,10 @@ def check_graph(graph):
     errors = {loc["id"] for loc in graph["locations"] if "error" in loc or "cover" in loc}
     for loc in graph["locations"]:
         require(not ("error" in loc and "cover" in loc), f"{name}: error and cover at {loc['id']}")
+        check_fields(loc, "location", name)
+        for key in ("error", "cover"):
+            if key in loc:
+                check_fields(loc[key], key, f"{name}, {loc['id']}")
         if "error" in loc:
             require(loc["error"]["kind"] in KINDS, f"{name}: unknown kind at {loc['id']}")
         for target in (loc[k] for k in ("error", "cover") if k in loc):
@@ -54,6 +71,9 @@ def check_graph(graph):
             check_range(target, f"{name}, {loc['id']}")
     for edge in graph["edges"]:
         where = f"{name}, edge {edge['from']} -> {edge['to']}"
+        check_fields(edge, "edge", where)
+        if "assign" in edge:
+            check_fields(edge["assign"], "assign", where)
         require(edge["from"] in ids and edge["to"] in ids, f"{where}: unknown location")
         require(edge["from"] not in errors, f"{where}: leaves an error or cover location")
         require(len({"assume", "assign", "havoc"} & set(edge)) == 1, f"{where}: not exactly one operation")
@@ -130,6 +150,7 @@ def main():
         with open(args.file, encoding="utf-8") as f:
             data = json.load(f)
         require(data["format"] == "cfg-smt" and data["version"] in (1, 2), "not a cfg-smt file of version 1 or 2")
+        check_fields(data, "file", args.file)
         require(data["version"] == 2 or not any("cover" in loc for g in data["graphs"] for loc in g["locations"]),
                 "a cover location in a file of version 1")
         names = [graph["name"] for graph in data["graphs"]]

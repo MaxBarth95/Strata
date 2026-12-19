@@ -87,8 +87,9 @@ can be written as
 
 ## Structure
 
-Fields are required unless marked optional. A reader must reject a `format` or `version` it does not know, and should
-ignore other fields it does not know.
+Fields are required unless marked optional. A reader must reject a `format` or `version` it does not know, and a field
+it does not know, since the field may change the meaning of the file ([Who supports what](#who-supports-what)). A new
+field comes with a new version, so a reader of version 1 meets none in a file of version 1.
 
 ### File
 

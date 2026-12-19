@@ -96,8 +96,10 @@ class CheckCfgTest(unittest.TestCase):
         def unknown_symbol(d): d["graphs"][0]["edges"][0]["assume"] = "(>= z 0)"
         def wrong_sort(d): d["graphs"][0]["edges"][1]["assign"]["term"] = "true"
         def clash(d): d["declarations"] = ["(declare-const n Int)"]
+        def unknown_field(d): d["graphs"][0]["edges"][0]["weight"] = 1
+        def unknown_top_field(d): d["comment"] = "x"
         for change in (version, cover_in_version_1, error_and_cover, initial, target, two_operations, no_operation, leaves_error, unknown_variable,
-                       unknown_symbol, wrong_sort, clash):
+                       unknown_symbol, wrong_sort, clash, unknown_field, unknown_top_field):
             with self.subTest(change.__name__):
                 data = copy.deepcopy(load("CountUp"))
                 change(data)
