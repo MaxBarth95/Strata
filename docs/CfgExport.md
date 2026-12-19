@@ -11,6 +11,23 @@ This document describes version 1. Strata writes it with the `coreToCfg` command
 [Writing the format with Strata](#writing-the-format-with-strata)). The examples in
 [`StrataTest/Backends/CFG/handwritten`](../StrataTest/Backends/CFG/handwritten) are written by hand.
 
+## Who supports what
+
+This is a design decision, and it holds for every change of the writer, the format and the readers.
+
+- **The writer exports everything Strata supports.** Whatever `strata verify` accepts, `coreToCfg` exports, with the
+  same meaning. It never refuses or leaves out a construct because a model checker might not handle it. It fails only
+  where Strata itself fails: on a program that does not parse or type-check (exit code 1), or on a construct that
+  Strata cannot translate to SMT-LIB either (exit code 4, with Strata's message).
+- **A reader rejects what it does not support.** A model checker that meets a sort, a function symbol, a declaration,
+  an axiom or a location kind that it cannot handle answers that the input is not supported, and names what it met. It
+  does not crash, and it never ignores what it does not understand, since that could change a verdict.
+
+So whether a program can be checked depends only on the reader. Support for a new construct is added in the reader;
+the writer and the format stay as they are, unless the format cannot express the construct.
+
+The writer does not uphold this yet; see [Writing the format with Strata](#writing-the-format-with-strata).
+
 ## Example
 
 The procedure
@@ -214,14 +231,23 @@ checked at a call is the label of the `requires`, perhaps with a number appended
 body is the block's label and the invariant's number.
 
 The exit code is 0 on success, 1 for a program that does not parse or type-check, 3 for an internal error, and 4 for a
-construct the exporter does not support yet. It does not support yet:
+construct that cannot be exported. The message names the construct. Nothing is left out silently.
 
-- type declarations, axioms, `distinct`, and functions,
+By the rule in [Who supports what](#who-supports-what), exit code 4 is only for constructs that Strata cannot translate to
+SMT-LIB either. The exporter does not uphold that yet: it also refuses these constructs, which `strata verify` handles,
+and each of these refusals is to be removed:
+
+- type declarations and datatypes, axioms, `distinct`, and functions,
 - polymorphic procedures and lemmas,
-- `cover`,
-- variables of a type other than `bool`, `int`, `real`, bitvectors, and `Map`s of these.
+- `cover` (the format has no location kind for it yet),
+- variables of a type other than `bool`, `int`, `real`, bitvectors, and `Map`s of these, such as strings, sequences
+  and sets,
+- programs that need the heap API (`strata verify --heap-api on`),
+- a variable declared twice with different types in one procedure.
 
-The message names the construct. Nothing is left out silently.
+An evaluation on the 112 Core programs at hand (19 December 2026) found 60 programs that `strata verify` handles but
+`coreToCfg` refuses: 25 with functions, strings, regular expressions, a type declaration or `cover`, and 35 of the 41
+heap programs, which `strata verify --heap-api on` handles (four of them with `--vcgen symexec`).
 
 ## Checking a file
 
