@@ -597,37 +597,257 @@ procedure Loop(k : int, out r : int)
 };
 "
 
-/-! ## Rejected input -/
+/-! ## Declarations
 
-/-- info: known limitation: the function 'f' is not supported yet -/
+Functions, types, datatypes, axioms and `distinct` declarations become SMT-LIB declarations and
+axioms, as `strata verify` encodes them. A graph has the axioms of the functions and the
+axioms and `distinct` declarations declared before it. -/
+
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Function.core.st",
+  "declarations": [
+    "(define-fun f.0 ((x Int)) Int (+ x 1))"
+  ],
+  "graphs": [
+    {
+      "name": "P",
+      "variables": [
+        {"name": "y", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "exit", "assign": {"variable": "y", "term": "(f.0 1)"}, "range": {"startLine": 3, "startColumn": 28, "endLine": 3, "endColumn": 38}}
+      ]
+    }
+  ]
+}
+-/
 #guard_msgs in
 #eval run "Function.core.st" "program Core;
 function f(x : int) : int { int.add(x, 1) }
 procedure P(out y : int) { y := f(1); };
 "
 
-/-- info: known limitation: the axiom 'a' is not supported yet -/
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Axiom.core.st",
+  "declarations": [
+    "(declare-const c Int)",
+    "(declare-const d Int)"
+  ],
+  "graphs": [
+    {
+      "name": "before",
+      "variables": [],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "error#0", "error": {"label": "before", "kind": "lemma", "range": {"startLine": 4, "startColumn": 1, "endLine": 4, "endColumn": 30}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "error#0", "assume": "(not (> c 0))", "range": {"startLine": 4, "startColumn": 1, "endLine": 4, "endColumn": 30}}
+      ]
+    },
+    {
+      "name": "after",
+      "variables": [],
+      "axioms": [
+        "(> c 0)",
+        "(distinct c d)"
+      ],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "error#0", "error": {"label": "after", "kind": "lemma", "range": {"startLine": 7, "startColumn": 1, "endLine": 7, "endColumn": 29}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "error#0", "assume": "(not (> c 0))", "range": {"startLine": 7, "startColumn": 1, "endLine": 7, "endColumn": 29}}
+      ]
+    }
+  ]
+}
+-/
 #guard_msgs in
 #eval run "Axiom.core.st" "program Core;
-axiom [a]: true;
+const c : int;
+const d : int;
+lemma [before]: int.gt(c, 0);
+axiom [a]: int.gt(c, 0);
+distinct [cd]: [c, d];
+lemma [after]: int.gt(c, 0);
 "
+
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Datatype.core.st",
+  "declarations": [
+    "(declare-sort T 0)",
+    "(declare-datatype IntList ( (Nil) (Cons (IntList..hd Int) (IntList..tl IntList))))",
+    "(declare-fun IntList..adtRank (IntList) Int)",
+    "(declare-fun len (IntList) Int)"
+  ],
+  "graphs": [
+    {
+      "name": "len_terminates_0",
+      "variables": [],
+      "axioms": [
+        "(= (len (as Nil IntList)) 0)",
+        "(forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1)))))"
+      ],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "error#0", "error": {"label": "len_terminates_0", "kind": "lemma", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "error#0", "assume": "(not (forall ((xs IntList)) (=> (forall ((x IntList)) (! (>= (IntList..adtRank x) 0) :pattern ((IntList..adtRank x)))) (=> (forall ((hd Int) (tl IntList)) (! (< (IntList..adtRank tl) (IntList..adtRank ((as Cons IntList) hd tl))) :pattern ((IntList..adtRank ((as Cons IntList) hd tl))))) (=> (forall ((x IntList)) (! (=> (not (|is-Nil| x)) (>= (IntList..adtRank x) 1)) :pattern ((IntList..adtRank x)))) (=> (not (|is-Nil| xs)) (< (IntList..adtRank (IntList..tl xs)) (IntList..adtRank xs))))))))", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}
+      ]
+    },
+    {
+      "name": "len_body_calls_IntList..tl_0",
+      "variables": [],
+      "axioms": [
+        "(= (len (as Nil IntList)) 0)",
+        "(forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1)))))"
+      ],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "error#0", "error": {"label": "len_body_calls_IntList..tl_0", "kind": "lemma", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "error#0", "assume": "(not (forall ((xs IntList)) (=> (not (|is-Nil| xs)) (|is-Cons| xs))))", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}
+      ]
+    },
+    {
+      "name": "P",
+      "variables": [
+        {"name": "t", "sort": "T"},
+        {"name": "r", "sort": "Int"}
+      ],
+      "axioms": [
+        "(= (len (as Nil IntList)) 0)",
+        "(forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1)))))"
+      ],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "two", "kind": "ensures", "range": {"startLine": 7, "startColumn": 8, "endLine": 7, "endColumn": 30}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "exit", "assign": {"variable": "r", "term": "(len ((as Cons IntList) 1 ((as Cons IntList) 2 (as Nil IntList))))"}, "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 37}},
+        {"from": "exit", "to": "error#0", "assume": "(not (= r 2))", "range": {"startLine": 7, "startColumn": 8, "endLine": 7, "endColumn": 30}}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "Datatype.core.st" "program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function len (@[cases] xs : IntList) : int
+{ if IntList..isNil(xs) then 0 else int.add(1, len(IntList..tl(xs))) };
+type T;
+procedure P(t : T, out r : int)
+spec { ensures [two]: r == 2; }
+{ r := len(Cons(1, Cons(2, Nil()))); };
+"
+
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "String.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "P",
+      "variables": [
+        {"name": "s", "sort": "String"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "s", "kind": "assert", "range": {"startLine": 2, "startColumn": 27, "endLine": 2, "endColumn": 79}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "error#0", "assume": "(not (>= (str.len (|str.++| s \"ab\")) 2))", "range": {"startLine": 2, "startColumn": 27, "endLine": 2, "endColumn": 79}},
+        {"from": "$__s2u_l$_1", "to": "exit", "assume": "true"}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "String.core.st" "program Core;
+procedure P(s : string) { assert [s]: int.ge(str.len(str.concat(s, \"ab\")), 2); };
+"
+
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Polymorphic.core.st",
+  "declarations": [
+    "(declare-sort $__opaque_P_a_0 0)"
+  ],
+  "graphs": [
+    {
+      "name": "P",
+      "variables": [
+        {"name": "x", "sort": "$__opaque_P_a_0"},
+        {"name": "y", "sort": "$__opaque_P_a_0"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"},
+        {"id": "error#0", "error": {"label": "r", "kind": "assert", "range": {"startLine": 2, "startColumn": 32, "endLine": 2, "endColumn": 51}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "error#0", "assume": "(not (= x y))", "range": {"startLine": 2, "startColumn": 32, "endLine": 2, "endColumn": 51}},
+        {"from": "$__s2u_l$_1", "to": "exit", "assume": "true"}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "Polymorphic.core.st" "program Core;
+procedure P<a>(x : a, y : a) { assert [r]: x == y; };
+"
+
+/-! ## Rejected input -/
 
 /-- info: known limitation: 'cover' ('c') is not supported yet -/
 #guard_msgs in
 #eval run "Cover.core.st" "program Core;
 procedure P(x : int) { cover [c]: int.gt(x, 0); };
-"
-
-/-- info: known limitation: type 'string' (variable 's' in 'P') is not supported yet -/
-#guard_msgs in
-#eval run "String.core.st" "program Core;
-procedure P(s : string) { assert [s]: s == s; };
-"
-
-/-- info: known limitation: the polymorphic procedure 'P' is not supported yet -/
-#guard_msgs in
-#eval run "Polymorphic.core.st" "program Core;
-procedure P<a>(x : a) { assert [r]: x == x; };
 "
 
 /--

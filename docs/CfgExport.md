@@ -207,8 +207,15 @@ the contract of the callee. The graph then has more runs than the program:
 | `decreases m` | Checks that `m` is not negative when an iteration starts and is smaller when it ends. |
 | Call | The contract of the callee: `requires` is checked (kind `requires`) and then assumed, `free requires` is assumed, outputs are set to arbitrary values, and `ensures` is assumed. If the callee has a body, the edge that assumes its `ensures` has `abstraction`, as the body may do less than the contract allows. A callee without a body means its contract, so the edges are exact. |
 | `cfg` body | Its blocks, under their own labels. The invariants of a block, `@[loopInvariant = (e)]`, are checked each time the block is entered. |
-| Lemma | One graph with one edge to an error location. |
+| Lemma | One graph with one edge to an error location. Strata adds lemmas of its own, such as the termination of a recursive function. |
+| Function | `define-fun` in `declarations`, or `declare-fun` without a body. A recursive function is declared, and its equations, one for each constructor of its `@[cases]` parameter, are `axioms` of every graph. |
+| Type declaration, datatype | `declare-sort`, `declare-datatype(s)`. |
+| `axiom`, `distinct` | `axioms` of the graphs of the procedures and lemmas declared after it. |
+| Type parameter of a procedure or lemma | A declared sort. A polymorphic function is copied for each type it is used at. |
 | `Map K V` | `(Array K V)`. Two maps with equal entries are equal. |
+| `string`, `regex`, `Seq T`, `Set T` | The sorts `strata verify` uses: `String`, `RegLan`, `(Seq T)` and `(Array T Bool)`. |
+
+Declarations, the equations of functions and axioms are encoded as `strata verify` encodes them, by the same code.
 
 A model checker can prove a loop without a sufficient invariant, as the loop is still there. `strata verify` cuts loops and
 needs the invariant.
@@ -234,20 +241,15 @@ The exit code is 0 on success, 1 for a program that does not parse or type-check
 construct that cannot be exported. The message names the construct. Nothing is left out silently.
 
 By the rule in [Who supports what](#who-supports-what), exit code 4 is only for constructs that Strata cannot translate to
-SMT-LIB either. The exporter does not uphold that yet: it also refuses these constructs, which `strata verify` handles,
-and each of these refusals is to be removed:
+SMT-LIB either, such as a regular expression `re.loop` with a bound that is not a literal. The exporter does not uphold
+that fully yet: it also refuses these constructs, which `strata verify` handles, and each of these refusals is to be
+removed:
 
-- type declarations and datatypes, axioms, `distinct`, and functions,
-- polymorphic procedures and lemmas,
 - `cover` (the format has no location kind for it yet),
-- variables of a type other than `bool`, `int`, `real`, bitvectors, and `Map`s of these, such as strings, sequences
-  and sets,
 - programs that need the heap API (`strata verify --heap-api on`),
-- a variable declared twice with different types in one procedure.
-
-An evaluation on the 112 Core programs at hand (19 December 2026) found 60 programs that `strata verify` handles but
-`coreToCfg` refuses: 25 with functions, strings, regular expressions, a type declaration or `cover`, and 35 of the 41
-heap programs, which `strata verify --heap-api on` handles (four of them with `--vcgen symexec`).
+- a variable declared twice with different types in one procedure,
+- a lambda or a string of a dialect other than Core in a program with a `cfg` body: the phases that remove them do not
+  take `cfg` bodies.
 
 ## Checking a file
 
