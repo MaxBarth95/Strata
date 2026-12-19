@@ -26,7 +26,7 @@ This is a design decision, and it holds for every change of the writer, the form
 So whether a program can be checked depends only on the reader. Support for a new construct is added in the reader;
 the writer and the format stay as they are, unless the format cannot express the construct.
 
-The writer does not uphold this yet; see [Writing the format with Strata](#writing-the-format-with-strata).
+Strata's writer upholds this but for one case; see [Writing the format with Strata](#writing-the-format-with-strata).
 
 ## Example
 
@@ -95,7 +95,7 @@ ignore other fields it does not know.
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `"cfg-smt"`. A writer puts this field first, so that a tool can recognize the file by its start. |
-| `version` | integer | `1` |
+| `version` | integer | `1` or `2`. Version 2 adds cover locations. A writer writes the lowest version that can express the file, so a file without cover locations is of version 1. |
 | `source` | string | The file the graphs come from. Source ranges refer to it. |
 | `declarations` | list of strings | SMT-LIB commands that declare the sorts and functions the graphs use, in an order in which they can be replayed. Only `declare-sort`, `define-sort`, `declare-datatype(s)`, `declare-const`, `declare-fun`, `define-fun`, `define-fun-rec` and `define-funs-rec` occur. |
 | `graphs` | list of graphs | Each graph is a separate verification task. Names are unique in the file. |
@@ -118,6 +118,7 @@ ignore other fields it does not know.
 | `id` | string | Unique in the graph. |
 | `loopHead` | boolean, optional | `true` if a loop of the source program starts here. A hint: cycles may also exist without it. |
 | `error` | object, optional | Present if the location is an error location. An error location has no outgoing edges. |
+| `cover` | object, optional, version 2 | Present if the location is a cover location, which should be reachable. It has no outgoing edges, and no `error`. Its object has `label` and an optional `range`, as an `error` object. |
 
 An `error` object describes the property that is violated when the location is reached:
 
@@ -182,6 +183,10 @@ If several edges can be taken, any of them may be. If none can, the run ends the
 A graph is **correct** if, for every interpretation of the declared symbols that satisfies its `axioms`, no run reaches an
 error location. Nothing is claimed about termination.
 
+A cover location is **covered** if, for some interpretation of the declared symbols that satisfies the `axioms`, some
+run reaches it. Each cover location has its own verdict; whether it is covered does not affect whether the graph is
+correct.
+
 Division by zero and similar cases follow SMT-LIB: `(div x 0)` has an unspecified value, and it is the same value whenever
 `x` is the same.
 
@@ -195,6 +200,9 @@ the contract of the callee. The graph then has more runs than the program:
 - If it is reachable only through such an edge, the violation may not exist in the program. A tool should report that it
   could not prove the property.
 
+For a cover location it is the other way round: if it is not reachable, it is not covered in the program either; if it is
+reachable only through such an edge, the program may not cover it, and a tool should report that it could not decide.
+
 ## How Strata Core maps to the format
 
 | Strata Core | In the graph |
@@ -203,6 +211,7 @@ the contract of the callee. The graph then has more runs than the program:
 | Procedure without a body | No graph. |
 | `old g` of an `inout` parameter | A variable that is assigned the value of `g` at the start. |
 | `assert e` | An edge with `(not e)` to an error location, and an edge with `true` onward. Later checks do not assume `e`. |
+| `cover e` | An edge with `e` to a cover location, and an edge with `true` onward. |
 | Loop | A cycle. The loop is not cut. Its invariants are checked at the loop head like asserts. |
 | `decreases m` | Checks that `m` is not negative when an iteration starts and is smaller when it ends. |
 | Call | The contract of the callee: `requires` is checked (kind `requires`) and then assumed, `free requires` is assumed, outputs are set to arbitrary values, and `ensures` is assumed. If the callee has a body, the edge that assumes its `ensures` has `abstraction`, as the body may do less than the contract allows. A callee without a body means its contract, so the edges are exact. |
@@ -242,13 +251,10 @@ The exit code is 0 on success, 1 for a program that does not parse or type-check
 construct that cannot be exported. The message names the construct. Nothing is left out silently.
 
 By the rule in [Who supports what](#who-supports-what), exit code 4 is only for constructs that Strata cannot translate to
-SMT-LIB either, such as a regular expression `re.loop` with a bound that is not a literal. The exporter does not uphold
-that fully yet: it also refuses these constructs, which `strata verify` handles, and each of these refusals is to be
-removed:
-
-- `cover` (the format has no location kind for it yet),
-- a lambda or a string of a dialect other than Core inside a `cfg` body: the phases that remove them do not take `cfg`
-  bodies, so they run with these bodies set aside.
+SMT-LIB either, such as a regular expression `re.loop` with a bound that is not a literal. One refusal is left that
+`strata verify --vcgen symexec` does not share, and it is to be removed: a lambda, or a string of a dialect other than
+Core, inside a `cfg` body. The phases that remove them do not take `cfg` bodies, so the exporter runs them with these
+bodies set aside.
 
 ## Checking a file
 

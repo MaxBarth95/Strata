@@ -885,6 +885,44 @@ graph refl: 0 axioms, variables []
 lemma [refl] <a>: forall x : a :: x == x;
 "
 
+/-! ## Cover
+
+A `cover` becomes a cover location, which needs version 2 of the format. -/
+
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 2,
+  "source": "Cover.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "P",
+      "variables": [
+        {"name": "x", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "$__s2u_l$_1"},
+        {"id": "exit"},
+        {"id": "cover#0", "cover": {"label": "c", "range": {"startLine": 2, "startColumn": 24, "endLine": 2, "endColumn": 48}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
+        {"from": "$__s2u_l$_1", "to": "cover#0", "assume": "(> x 0)", "range": {"startLine": 2, "startColumn": 24, "endLine": 2, "endColumn": 48}},
+        {"from": "$__s2u_l$_1", "to": "exit", "assume": "true"}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "Cover.core.st" "program Core;
+procedure P(x : int) { cover [c]: int.gt(x, 0); };
+"
+
 /-! ## The heap API
 
 With `heapApi`, the heap API is elaborated to ordinary Core, as for `strata verify --heap-api on`,
@@ -903,11 +941,6 @@ procedure check(inout h : Heap, A : Locs, B : Locs) {
 
 /-! ## Rejected input -/
 
-/-- info: known limitation: 'cover' ('c') is not supported yet -/
-#guard_msgs in
-#eval run "Cover.core.st" "program Core;
-procedure P(x : int) { cover [c]: int.gt(x, 0); };
-"
 
 /--
 info: input error: TypeError.core.st(2, (23-45)) ❌ Type checking error.

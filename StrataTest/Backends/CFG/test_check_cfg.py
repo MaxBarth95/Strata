@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OK, BAD, MAYBE = "not reached", "violated", "maybe violated"
+OK, BAD, MAYBE, COVERED = "not reached", "violated", "maybe violated", "covered"
 EXPECTED = {
     "SimpleProc": {"Test_ensures_0": OK, "Test_ensures_1": OK},
     "CountUp": {"reached": OK},
@@ -23,7 +23,14 @@ EXPECTED = {
     "Old": {"incremented": OK, "changed": BAD},
     "Calls": {"bigger": OK, "four": OK, "next": MAYBE},
     "Sorts": {"stored": OK, "wraps": OK, "positive": BAD},
+    "Cover": {"positive": COVERED, "dead": OK},
 }
+# The exit code of check_cfg.py where `code` does not give it: a cover that is not reached gives 2.
+CODES = {"Cover": 2}
+
+
+def code(name, verdicts):
+    return CODES.get(name, 1 if BAD in verdicts.values() else 2 if MAYBE in verdicts.values() else 0)
 
 
 def load(name):
@@ -49,8 +56,7 @@ class CheckCfgTest(unittest.TestCase):
         self.assertEqual(set(EXPECTED), {p.name.split(".")[0] for p in (HERE / "handwritten").glob("*.cfg.json")})
         for name, verdicts in EXPECTED.items():
             with self.subTest(name):
-                code = 1 if BAD in verdicts.values() else 2 if MAYBE in verdicts.values() else 0
-                self.assertEqual(check(load(name)), (code, verdicts))
+                self.assertEqual(check(load(name)), (code(name, verdicts), verdicts))
 
     @unittest.skipUnless(os.environ.get("STRATA"), "STRATA names no Strata binary")
     def test_exported(self):
@@ -60,9 +66,9 @@ class CheckCfgTest(unittest.TestCase):
                 run = subprocess.run([os.environ["STRATA"], "coreToCfg", source(name), "--output", out],
                                      capture_output=True, text=True)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                code = 1 if BAD in verdicts.values() else 2 if MAYBE in verdicts.values() else 0
                 # Exported graphs take more edges per statement than the hand-written ones.
-                self.assertEqual(check(json.loads(out.read_text()), "--bound", "40"), (code, verdicts))
+                self.assertEqual(check(json.loads(out.read_text()), "--bound", "40"),
+                                 (code(name, verdicts), verdicts))
 
     def test_document_example(self):
         text = (HERE / "../../../docs/CfgExport.md").read_text()
@@ -78,7 +84,9 @@ class CheckCfgTest(unittest.TestCase):
         self.assertEqual(check(data), (1, {"reached": BAD}))
 
     def test_malformed(self):
-        def version(d): d["version"] = 2
+        def version(d): d["version"] = 3
+        def cover_in_version_1(d): d["graphs"][0]["locations"][5] = {"id": "error", "cover": {"label": "c"}}
+        def error_and_cover(d): d.update(version=2); d["graphs"][0]["locations"][5]["cover"] = {"label": "c"}
         def initial(d): d["graphs"][0]["initial"] = "nowhere"
         def target(d): d["graphs"][0]["edges"][0]["to"] = "nowhere"
         def two_operations(d): d["graphs"][0]["edges"][0]["havoc"] = ["y"]
@@ -88,7 +96,7 @@ class CheckCfgTest(unittest.TestCase):
         def unknown_symbol(d): d["graphs"][0]["edges"][0]["assume"] = "(>= z 0)"
         def wrong_sort(d): d["graphs"][0]["edges"][1]["assign"]["term"] = "true"
         def clash(d): d["declarations"] = ["(declare-const n Int)"]
-        for change in (version, initial, target, two_operations, no_operation, leaves_error, unknown_variable,
+        for change in (version, cover_in_version_1, error_and_cover, initial, target, two_operations, no_operation, leaves_error, unknown_variable,
                        unknown_symbol, wrong_sort, clash):
             with self.subTest(change.__name__):
                 data = copy.deepcopy(load("CountUp"))

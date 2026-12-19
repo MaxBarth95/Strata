@@ -8,8 +8,9 @@ For each error location it prints one of
   maybe violated such a run exists, but only through an `abstraction` edge
   not reached    no run of at most --bound edges reaches it (this is not a proof)
   unknown        z3 gave up
-Exit code: 0 if every error location is `not reached`, 1 if one is `violated`, 2 for `maybe violated` or
-`unknown`, 3 if the file is malformed.
+and for each cover location (version 2) `covered`, `maybe covered`, `not reached` or `unknown` in the same way.
+Exit code: 0 if every error location is `not reached` and every cover location `covered`, 1 if an error location is
+`violated`, 2 for any other verdict, 3 if the file is malformed.
 """
 import argparse
 import json
@@ -43,16 +44,18 @@ def check_graph(graph):
     require(len(ids) == len(set(ids)), f"{name}: duplicate location")
     require(len(variables) == len(set(variables)), f"{name}: duplicate variable")
     require(graph["initial"] in ids, f"{name}: unknown initial location")
-    errors = {loc["id"] for loc in graph["locations"] if "error" in loc}
+    errors = {loc["id"] for loc in graph["locations"] if "error" in loc or "cover" in loc}
     for loc in graph["locations"]:
+        require(not ("error" in loc and "cover" in loc), f"{name}: error and cover at {loc['id']}")
         if "error" in loc:
             require(loc["error"]["kind"] in KINDS, f"{name}: unknown kind at {loc['id']}")
-            require(isinstance(loc["error"]["label"], str), f"{name}: no label at {loc['id']}")
-            check_range(loc["error"], f"{name}, {loc['id']}")
+        for target in (loc[k] for k in ("error", "cover") if k in loc):
+            require(isinstance(target["label"], str), f"{name}: no label at {loc['id']}")
+            check_range(target, f"{name}, {loc['id']}")
     for edge in graph["edges"]:
         where = f"{name}, edge {edge['from']} -> {edge['to']}"
         require(edge["from"] in ids and edge["to"] in ids, f"{where}: unknown location")
-        require(edge["from"] not in errors, f"{where}: leaves an error location")
+        require(edge["from"] not in errors, f"{where}: leaves an error or cover location")
         require(len({"assume", "assign", "havoc"} & set(edge)) == 1, f"{where}: not exactly one operation")
         written = edge["havoc"] if "havoc" in edge else [edge["assign"]["variable"]] if "assign" in edge else []
         require(set(written) <= set(variables), f"{where}: unknown variable")
@@ -107,13 +110,13 @@ def solve(text, timeout):
     return out.split()[-1] if out.split() else "unknown"
 
 
-def verdict(declarations, graph, error, args):
-    results = [solve(query(declarations, graph, error, args.bound, a), args.timeout) for a in (False, True)]
+def verdict(declarations, graph, target, args, reached="violated"):
+    results = [solve(query(declarations, graph, target, args.bound, a), args.timeout) for a in (False, True)]
     if results[0] == "sat":
-        return "violated"
+        return reached
     if results == ["unsat", "unsat"]:
         return "not reached"
-    return "maybe violated" if results[1] == "sat" else "unknown"
+    return f"maybe {reached}" if results[1] == "sat" else "unknown"
 
 
 def main():
@@ -126,18 +129,25 @@ def main():
     try:
         with open(args.file, encoding="utf-8") as f:
             data = json.load(f)
-        require(data["format"] == "cfg-smt" and data["version"] == 1, "not a cfg-smt file of version 1")
+        require(data["format"] == "cfg-smt" and data["version"] in (1, 2), "not a cfg-smt file of version 1 or 2")
+        require(data["version"] == 2 or not any("cover" in loc for g in data["graphs"] for loc in g["locations"]),
+                "a cover location in a file of version 1")
         names = [graph["name"] for graph in data["graphs"]]
         require(len(names) == len(set(names)), "duplicate graph")
         for graph in data["graphs"]:
             check_graph(graph)
             for loc in graph["locations"]:
-                if "error" in loc:
-                    result = verdict(data["declarations"], graph, loc["id"], args)
-                    verdicts.add(result)
-                    line = f":{loc['error']['range']['startLine']}" if "range" in loc["error"] else ""
-                    print(f"{data['source']}{line}: {graph['name']}: {loc['error']['kind']} "
-                          f"[{loc['error']['label']}]: {result}")
+                for key in ("error", "cover"):
+                    if key in loc:
+                        target = loc[key]
+                        result = verdict(data["declarations"], graph, loc["id"], args,
+                                         "violated" if key == "error" else "covered")
+                        # A cover counts as fine (like an error `not reached`) only when covered.
+                        verdicts.add(result if key == "error" else "not reached" if result == "covered"
+                                     else f"cover {result}")
+                        line = f":{target['range']['startLine']}" if "range" in target else ""
+                        print(f"{data['source']}{line}: {graph['name']}: {target.get('kind', 'cover')} "
+                              f"[{target['label']}]: {result}")
     except (Malformed, json.JSONDecodeError, KeyError, TypeError) as e:
         print(f"{args.file}: malformed: {type(e).__name__}: {e}", file=sys.stderr)
         return 3

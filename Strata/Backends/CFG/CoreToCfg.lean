@@ -38,7 +38,7 @@ program (`encodeTerms`, `renderProgram`). The phases after the export's own are 
 
 ### Not supported yet
 
-`cover`, and a lambda or a string of another dialect inside a `cfg` body. Each is rejected as a known
+A lambda or a string of another dialect inside a `cfg` body. Each is rejected as a known
 limitation that names it, rather than dropped.
 -/
 
@@ -93,11 +93,13 @@ def CheckKind.name : CheckKind → String
   | .assert => "assert" | .requires => "requires" | .ensures => "ensures"
   | .invariant => "invariant" | .measure => "measure" | .lemma => "lemma"
 
+/-- An error location, or, with `cover`, a cover location: one that should be reachable. -/
 structure ErrorLoc where
   id : String
   label : String
   kind : CheckKind
   range : Option SourceRange
+  cover : Bool := false
 
 /-- A graph whose formulas are still Core expressions. -/
 structure Graph where
@@ -116,6 +118,9 @@ structure Graph where
 inductive Fact where
   | axiom (e : Expression.Expr)
   | distinct (es : List Expression.Expr)
+
+/-- Whether `g` has a cover location, which needs version 2 of the format. -/
+def Graph.hasCover (g : Graph) : Bool := g.errors.any (·.cover)
 
 /-! ## Source ranges -/
 
@@ -185,12 +190,22 @@ def displayLabel (l : String) : String :=
     if l.startsWith pfx then some (l.drop pfx.length).toString else none
   (strip Core.CallElim.callElimAssertPrefix <|> strip cfgInvariantPrefix).getD l
 
+/-- The cover of `e` at `src`: an edge with `e` to a new cover location, and an edge with `true`
+    to `dst`. A run that reaches the cover location covers it. -/
+def addCover (src dst : String) (label : String) (e : Expression.Expr)
+    (range : Option SourceRange) : BuildM Unit := do
+  let id := s!"cover#{(← get).errors.size}"
+  modify fun s => { s with errors := s.errors.push { id, label, kind := .assert, range,
+                                                     cover := true } }
+  addEdge src id (.assume (.holds e)) range
+  addEdge src dst (.assume .tt)
+
 /-- The edges of command `c` from `src` to `dst`. `kindOf` gives the kind of an assert by its
     label, and `rangeOfAssert` its range when its metadata has none. -/
 def addCommand (kindOf : String → CheckKind)
     (rangeOfAssert : String → Expression.Expr → Option SourceRange)
     (src dst : String) : Command → BuildM Unit
-  | .call pname .. => throw (limitation s!"the call of '{pname}'")
+  | .call pname .. => throw (.internalError s!"the call of '{pname}' after call elimination")
   | .cmd c =>
     match c with
     | .init x _ .nondet md => addEdge src dst (.havoc [x]) (rangeOf md [])
@@ -201,7 +216,9 @@ def addCommand (kindOf : String → CheckKind)
     | .assert l e md =>
       let range := ((getFileRange md).map (·.range)).filter (!·.isNone) <|> rangeOfAssert l e
       addCheck src dst (displayLabel l) (kindOf l) e range
-    | .cover l _ _ => throw (limitation s!"'cover' ('{l}')")
+    | .cover l e md =>
+      let range := ((getFileRange md).map (·.range)).filter (!·.isNone) <|> exprRange? e
+      addCover src dst (displayLabel l) e range
 
 /-- The edges of a chain of commands from `first`: the location after the `i`-th command is
     `pfx#i`. Returns the location after the last command. -/
@@ -618,7 +635,8 @@ def graphJson (fm : Lean.FileMap) (ind : String) (g : Graph) (names sorts strs :
       let range := match er.range with
         | some r => s!", \"range\": {rangeJson fm r}"
         | none => ""
-      s!"\{\"id\": {q er.id}, \"error\": \{\"label\": {q er.label}, \
+      if er.cover then s!"\{\"id\": {q er.id}, \"cover\": \{\"label\": {q er.label}{range}}}"
+      else s!"\{\"id\": {q er.id}, \"error\": \{\"label\": {q er.label}, \
          \"kind\": {q er.kind.name}{range}}}"
   let vars := (names.zip sorts).map fun (n, s) => s!"\{\"name\": {q n}, \"sort\": {q s}}"
   let i2 := ind ++ "  "
@@ -678,7 +696,8 @@ def render (fm : Lean.FileMap) (source : String) (E : Core.Env) (gs : List Graph
     graphJson fm "    " g names sorts strs axioms
   return .ok <| "{\n" ++
     "  \"format\": \"cfg-smt\",\n" ++
-    "  \"version\": 1,\n" ++
+    -- The lowest version that can express the file: version 2 adds cover locations.
+    s!"  \"version\": {if gs.any (·.hasCover) then 2 else 1},\n" ++
     s!"  \"source\": {q source},\n" ++
     s!"  \"declarations\": {jsonLines "  " (decls.map q)},\n" ++
     s!"  \"graphs\": {jsonLines "  " graphs}\n" ++
