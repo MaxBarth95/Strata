@@ -247,7 +247,6 @@ that fully yet: it also refuses these constructs, which `strata verify` handles,
 removed:
 
 - `cover` (the format has no location kind for it yet),
-- a variable declared twice with different types in one procedure,
 - a lambda or a string of a dialect other than Core inside a `cfg` body: the phases that remove them do not take `cfg`
   bodies, so they run with these bodies set aside.
 

@@ -38,8 +38,7 @@ program (`encodeTerms`, `renderProgram`). The phases after the export's own are 
 
 ### Not supported yet
 
-`cover`, a variable declared with two types in one procedure, and a lambda or a string of
-another dialect inside a `cfg` body. Each is rejected as a known
+`cover`, and a lambda or a string of another dialect inside a `cfg` body. Each is rejected as a known
 limitation that names it, rather than dropped.
 -/
 
@@ -275,17 +274,19 @@ def commandInits : Command → List (CoreIdent × Expression.Ty)
   | .cmd (.init x ty _ _) => [(x, ty)]
   | _ => []
 
-/-- The variables of a graph: `vs` in order, each name once. Fails if a name has two types. -/
+/-- The variables of a graph: `vs` in order, each name once. The phases leave monomorphic types,
+    and the lowering renames sibling declarations apart, so a polymorphic type or a name with two
+    types is an internal error. -/
 def collectVars (owner : String) (vs : List (CoreIdent × Expression.Ty)) :
     Except Failure (List (CoreIdent × LMonoTy)) := do
   let mut acc : Array (CoreIdent × LMonoTy) := #[]
   for (x, ty) in vs do
     let some mty := ty.toMonoType?
-      | throw (limitation s!"variable '{x.name}' of polymorphic type in '{owner}'")
+      | throw (.internalError s!"variable '{x.name}' of polymorphic type in '{owner}'")
     match acc.find? (·.1 == x) with
     | some (_, mty') =>
       if mty' != mty then
-        throw (limitation
+        throw (.internalError
           s!"variable '{x.name}' with two types ({Std.format mty'} and {Std.format mty}) \
              in '{owner}'")
     | none => acc := acc.push (x, mty)
@@ -301,17 +302,20 @@ def measureDecreasePrefix : String := "measure_decrease_"
 /-- The graph of procedure `p`, or `none` when it has no body. -/
 def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
   let name := p.header.name.name
+  -- `genOpaqueTypeParams` replaces type parameters by declared types.
   unless p.header.typeArgs.isEmpty do
-    throw (limitation s!"the polymorphic procedure '{name}'")
+    throw (.internalError s!"the polymorphic procedure '{name}'")
   let (cfg, invLabels) ← match p.body with
     | .abstract => return none
     | .cfg cfg _ => pure (cfg, [])
     | .structured ss _ =>
-      if let some msg := Core.StructuredToUnstructured.shapeError? name ss then
-        throw (.inputError msg)
-      match Core.stmtsToCFG ss with
-      | some cfg => pure (cfg, invariantLabels ss)
-      | none => throw (.internalError s!"a call in procedure '{name}' after call elimination")
+      -- As the passive VC generator lowers a body: sibling declarations of one name, which may
+      -- have different types, and duplicate block labels are renamed apart first, since the
+      -- lowering flattens the scopes.
+      let params := (p.header.inputs.toList ++ p.header.outputs.toList).map (·.1.name)
+      match Core.PassiveVC.lowerStructured name params ss with
+      | .ok cfg => pure (cfg, invariantLabels ss)
+      | .error msg => throw (.inputError msg)
   let cmds := cfg.blocks.flatMap (·.2.cmds)
   -- Invariant asserts carry no source location; measure asserts carry a generated label and no
   -- source location. The kind comes from the label, the range from the expression.
@@ -373,7 +377,7 @@ def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
 
 /-- The graph of a lemma: one edge from the start to an error location. -/
 def lemmaGraph (l : Lemma) (md : MetaData Expression) : Except Failure Graph := do
-  unless l.typeArgs.isEmpty do throw (limitation s!"the polymorphic lemma '{l.name}'")
+  unless l.typeArgs.isEmpty do throw (.internalError s!"the polymorphic lemma '{l.name}'")
   let vars ← collectVars l.name (freeVarsOf [l.e])
   let ((), s) ← (do
       addLoc "start"

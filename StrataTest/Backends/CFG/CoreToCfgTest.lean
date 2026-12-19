@@ -36,7 +36,10 @@ private def run (name text : String) (heapApi : Bool := false) (summary : Bool :
         for g in (j.getObjValD "graphs").getArr?.toOption.getD #[] do
           let name := (g.getObjValD "name").getStr?.toOption.getD "?"
           let axioms := ((g.getObjValD "axioms").getArr?.toOption.getD #[]).size
-          IO.println s!"graph {name}: {axioms} axioms"
+          let vars := ((g.getObjValD "variables").getArr?.toOption.getD #[]).toList.map fun v =>
+            s!"{(v.getObjValD "name").getStr?.toOption.getD "?"} : \
+               {(v.getObjValD "sort").getStr?.toOption.getD "?"}"
+          IO.println s!"graph {name}: {axioms} axioms, variables {vars}"
     | .error (.inputError m) => IO.println s!"input error: {m}"
     | .error (.knownLimitation m) => IO.println s!"known limitation: {m}"
     | .error (.internalError m) => IO.println s!"internal error: {m}"
@@ -854,6 +857,34 @@ info: {
 procedure P<a>(x : a, y : a) { assert [r]: x == y; };
 "
 
+/-! ## Names
+
+Sibling declarations of one name are renamed apart before the body is lowered, as for the
+passive VC generator, since their types may differ. A polymorphic lemma gets a declared sort for
+its type parameter. -/
+
+/--
+info: declarations: 0
+graph P: 0 axioms, variables [r : Int, x : Int, x$u : Bool]
+-/
+#guard_msgs in
+#eval run "TwoTypes.core.st" (summary := true) "program Core;
+procedure P(out r : int) {
+  r := 0;
+  if (true) { var x : int := 1; r := x; }
+  if (true) { var x : bool := true; assert [b]: x; }
+};
+"
+
+/--
+info: declarations: 1
+graph refl: 0 axioms, variables []
+-/
+#guard_msgs in
+#eval run "PolyLemma.core.st" (summary := true) "program Core;
+lemma [refl] <a>: forall x : a :: x == x;
+"
+
 /-! ## The heap API
 
 With `heapApi`, the heap API is elaborated to ordinary Core, as for `strata verify --heap-api on`,
@@ -861,7 +892,7 @@ and its declarations are exported like any other. -/
 
 /--
 info: declarations: 15
-graph check: 2 axioms
+graph check: 2 axioms, variables [h : Heap, A : Locs, B : Locs]
 -/
 #guard_msgs in
 #eval run "FootprintUnion.core.st" (heapApi := true) (summary := true) "program Core;
