@@ -17,8 +17,10 @@ This is a design decision, and it holds for every change of the writer, the form
 
 - **The writer exports everything Strata supports.** Whatever `strata verify` accepts, `coreToCfg` exports, with the
   same meaning. It never refuses or leaves out a construct because a model checker might not handle it. It fails only
-  where Strata itself fails: on a program that does not parse or type-check (exit code 1), or on a construct that
-  Strata cannot translate to SMT-LIB either (exit code 4, with Strata's message).
+  where Strata itself fails: on a program that does not parse or type-check, or that one of Strata's checks rejects
+  (exit code 1). Where `strata verify` fails a single check because an expression has no SMT-LIB encoding, the writer
+  over-approximates the edges that need it and marks them with `abstraction`, so that the other checks are still
+  decided; see [Expressions without an SMT encoding](#expressions-without-an-smt-encoding).
 - **A reader rejects what it does not support.** A model checker that meets a sort, a function symbol, a declaration,
   an axiom or a location kind that it cannot handle answers that the input is not supported, and names what it met. It
   does not crash, and it never ignores what it does not understand, since that could change a verdict.
@@ -26,7 +28,7 @@ This is a design decision, and it holds for every change of the writer, the form
 So whether a program can be checked depends only on the reader. Support for a new construct is added in the reader;
 the writer and the format stay as they are, unless the format cannot express the construct.
 
-Strata's writer upholds this but for one case; see [Writing the format with Strata](#writing-the-format-with-strata).
+Strata's writer upholds this but for the cases listed in [Writing the format with Strata](#writing-the-format-with-strata).
 
 ## Example
 
@@ -248,14 +250,30 @@ nondeterministic branches, and the arguments of calls. Location names carry no m
 checked at a call is the label of the `requires`, perhaps with a number appended; the label of an invariant of a `cfg`
 body is the block's label and the invariant's number.
 
-The exit code is 0 on success, 1 for a program that does not parse or type-check, 3 for an internal error, and 4 for a
-construct that cannot be exported. The message names the construct. Nothing is left out silently.
+The exit code is 0 on success, 1 for a program that does not parse or type-check or that one of Strata's checks rejects
+(such as a recursive function without a termination measure), 3 for an internal error, and 4 for a construct that
+cannot be exported. The message names the construct. Nothing is left out silently.
 
-By the rule in [Who supports what](#who-supports-what), exit code 4 is only for constructs that Strata cannot translate to
-SMT-LIB either, such as a regular expression `re.loop` with a bound that is not a literal. One refusal is left that
-`strata verify --vcgen symexec` does not share, and it is to be removed: a lambda, or a string of a dialect other than
-Core, inside a `cfg` body. The phases that remove them do not take `cfg` bodies, so the exporter runs them with these
-bodies set aside.
+By the rule in [Who supports what](#who-supports-what), exit code 4 is only for constructs that Strata cannot handle
+either. One refusal is left that `strata verify --vcgen symexec` does not share, and it is to be removed: a lambda, or a
+string of a dialect other than Core, inside a `cfg` body. The phases that remove them do not take `cfg` bodies, so the
+exporter runs them with these bodies set aside.
+
+### Expressions without an SMT encoding
+
+Some expressions that Strata accepts have no SMT-LIB encoding, such as a regular expression `re.loop` whose bound is not
+a literal, a value of a function type whose sort would be an array indexed by an array, or a string type of another
+dialect. `strata verify` fails only the checks that need one. The writer does the same by over-approximating, each time
+with an `abstraction` that gives Strata's reason:
+
+| What has no encoding | In the graph |
+|---|---|
+| The formula of an edge, or a function or datatype it uses | `assume` becomes `true`, `assign` becomes `havoc`. A check whose formula has no encoding is therefore reachable through that edge, and its verdict is "could not prove". |
+| A variable, such as one whose sort has none or that has two types | It is not a variable of the graph. Every edge that reads it is over-approximated as above; an `assign` or `havoc` of it is `true`. |
+| An `axiom` or `distinct` declaration | It is not among the `axioms` of a graph. Each graph it holds in starts with an extra location and an edge `true` with `abstraction` to the old initial location, so that a violation found in that graph is reported as "could not prove". |
+
+Since the graph only gets more runs, a verdict "correct" stays sound, and a reachable error location is reported as a
+violation only if no such edge is on the way.
 
 ## Checking a file
 

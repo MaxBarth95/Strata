@@ -17,8 +17,8 @@ graphs in `handwritten/`. -/
 meta section
 
 /-- Export the Core program `text`, read as file `name`, and print the document or the failure. -/
-private def run (name text : String) (heapApi : Bool := false) (summary : Bool := false) :
-    IO Unit := do
+private def run (name text : String) (heapApi : Bool := false) (summary : Bool := false)
+    (approximations : Bool := false) : IO Unit := do
   let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
   let ictx := Lean.Parser.mkInputContext text name
   match ← StrataDDM.readStrataText fm name text.toUTF8 with
@@ -40,6 +40,11 @@ private def run (name text : String) (heapApi : Bool := false) (summary : Bool :
             s!"{(v.getObjValD "name").getStr?.toOption.getD "?"} : \
                {(v.getObjValD "sort").getStr?.toOption.getD "?"}"
           IO.println s!"graph {name}: {axioms} axioms, variables {vars}"
+          if approximations then
+            for e in (g.getObjValD "edges").getArr?.toOption.getD #[] do
+              if let .ok a := (e.getObjValD "abstraction").getStr? then
+                let str (k : String) := (e.getObjValD k).getStr?.toOption.getD "?"
+                IO.println s!"  {str "from"} -> {str "to"}: {a}"
     | .error (.inputError m) => IO.println s!"input error: {m}"
     | .error (.knownLimitation m) => IO.println s!"known limitation: {m}"
     | .error (.internalError m) => IO.println s!"internal error: {m}"
@@ -952,3 +957,81 @@ procedure P(x : int) { assert [t]: x == true; };
 "
 
 end
+
+/-! ## Expressions without an SMT encoding
+
+As `strata verify` fails only the obligations it cannot encode, the export over-approximates only
+the edges that need an expression without an SMT encoding, and marks them with `abstraction`. -/
+
+/--
+info: declarations: 0
+graph P: 0 axioms, variables [x : Int]
+  $__s2u_l$_1 -> error#0: no SMT encoding: Natural numbers expected as indices for re.loop.
+-/
+#guard_msgs in
+#eval run "Unencodable.core.st" (summary := true) (approximations := true) "program Core;
+function rep(n : int) : regex { re.loop(str.to.re(\"a\"), 1, n) }
+procedure P(x : int) {
+  assert [a]: str.in.re(\"aa\", rep(2));
+  assert [b]: x == x;
+};
+"
+
+-- An axiom without an SMT encoding is left out of the axioms of the graphs it holds in, and each
+-- of them starts with an edge that says so.
+/--
+info: declarations: 0
+graph P: 0 axioms, variables [x : Int]
+  start' -> start: an axiom that holds here has no SMT encoding: Natural numbers expected as indices for re.loop.
+-/
+#guard_msgs in
+#eval run "UnencodableAxiom.core.st" (summary := true) (approximations := true) "program Core;
+function rep(n : int) : regex { re.loop(str.to.re(\"a\"), 1, n) }
+axiom [ax]: str.in.re(\"a\", rep(1));
+procedure P(x : int) {
+  assert [b]: x == x;
+};
+"
+
+-- A block of a `cfg` body may be named like the locations the export adds before and after the
+-- body.
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "BlockNamedStart.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "P",
+      "variables": [
+        {"name": "y", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start'",
+      "locations": [
+        {"id": "start'"},
+        {"id": "start"},
+        {"id": "exit"}
+      ],
+      "edges": [
+        {"from": "start'", "to": "start", "assume": "true"},
+        {"from": "start", "to": "exit", "assign": {"variable": "y", "term": "0"}, "range": {"startLine": 5, "startColumn": 5, "endLine": 5, "endColumn": 12}}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "BlockNamedStart.core.st" "program Core;
+procedure P(out y : int)
+cfg start {
+  start: {
+    y := 0;
+    goto done;
+  }
+  done: {
+    return;
+  }
+};
+"

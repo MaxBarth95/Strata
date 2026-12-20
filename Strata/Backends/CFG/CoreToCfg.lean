@@ -29,7 +29,11 @@ variable assigned `g` at the start. Formulas are encoded by the SMT encoder of `
 with maps as SMT arrays.
 
 The construction of a graph (`procedureGraph`, `lemmaGraph`) is separate from its encoding
-(`encodeGraph`), so the first can be tested without SMT.
+(`encodeTerms`), so the first can be tested without SMT.
+
+As `strata verify` fails only the obligations it cannot encode, an expression without an SMT
+encoding makes only the edges that need it over-approximated (`Edge.approximate`), and an axiom
+without one is left out with an edge at the start of each graph it holds in that says so.
 
 Functions, types, datatypes, axioms and `distinct` declarations become SMT-LIB declarations and
 axioms of the graphs, encoded by the encoder of `strata verify` in one context for the whole
@@ -113,6 +117,9 @@ structure Graph where
   /-- The position of its declaration in the program: the axioms and `distinct` declarations
       before it hold in it. -/
   declIndex : Nat := 0
+  /-- The variables of the graph that have no SMT encoding, with the reason. Every edge that
+      reads one is over-approximated. -/
+  dropped : List (CoreIdent × String) := []
 
 /-- A fact a program declares: it holds in every graph of a later declaration. -/
 inductive Fact where
@@ -291,23 +298,25 @@ def commandInits : Command → List (CoreIdent × Expression.Ty)
   | .cmd (.init x ty _ _) => [(x, ty)]
   | _ => []
 
-/-- The variables of a graph: `vs` in order, each name once. The phases leave monomorphic types,
-    and the lowering renames sibling declarations apart, so a polymorphic type or a name with two
-    types is an internal error. -/
+/-- The variables of a graph: `vs` in order, each name once, and the variables that have no SMT
+    encoding, with the reason. The phases leave monomorphic types, so a polymorphic type is an
+    internal error. A name with two types (as `stringsToSmt` can leave a variable of a type that
+    holds strings) has no one sort, so it has no encoding. -/
 def collectVars (owner : String) (vs : List (CoreIdent × Expression.Ty)) :
-    Except Failure (List (CoreIdent × LMonoTy)) := do
+    Except Failure (List (CoreIdent × LMonoTy) × List (CoreIdent × String)) := do
   let mut acc : Array (CoreIdent × LMonoTy) := #[]
+  let mut dropped : Array (CoreIdent × String) := #[]
   for (x, ty) in vs do
     let some mty := ty.toMonoType?
       | throw (.internalError s!"variable '{x.name}' of polymorphic type in '{owner}'")
+    if dropped.any (·.1 == x) then continue
     match acc.find? (·.1 == x) with
     | some (_, mty') =>
       if mty' != mty then
-        throw (.internalError
-          s!"variable '{x.name}' with two types ({Std.format mty'} and {Std.format mty}) \
-             in '{owner}'")
+        acc := acc.filter (·.1 != x)
+        dropped := dropped.push (x, s!"it has two types, {Std.format mty'} and {Std.format mty}")
     | none => acc := acc.push (x, mty)
-  return acc.toList
+  return (acc.toList, dropped.toList)
 
 /-- The free variables of `es` with their annotated types. -/
 def freeVarsOf (es : List Expression.Expr) : List (CoreIdent × Expression.Ty) :=
@@ -315,6 +324,11 @@ def freeVarsOf (es : List Expression.Expr) : List (CoreIdent × Expression.Ty) :
 
 def measureLbPrefix : String := "measure_lb_"
 def measureDecreasePrefix : String := "measure_decrease_"
+
+/-- `base`, with primes appended until it is none of the block labels `labels`. Then `base#i` is
+    not the location after a command of a block either, as that is `l#i` for a label `l`. -/
+partial def freshName (labels : List String) (base : String) : String :=
+  if labels.contains base then freshName labels (base ++ "'") else base
 
 /-- The graph of procedure `p`, or `none` when it has no body. -/
 def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
@@ -363,43 +377,48 @@ def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
     let o := CoreIdent.mkOld g.name
     if fvs.any (·.1 == o) then some (o, g, ty) else none
   let params := p.header.inputs.toList ++ p.header.getOutputOnlyParams.toList
-  let vars ← collectVars name <|
+  let (vars, dropped) ← collectVars name <|
     params.map (fun (x, ty) => (x, LTy.forAll [] ty)) ++
     olds.map (fun (o, _, ty) => (o, LTy.forAll [] ty)) ++
     cmds.flatMap commandInits ++ fvs
+  -- The locations before and after the body, named apart from the blocks of a `cfg` body.
+  let labels := cfg.blocks.map (·.1)
+  let start := freshName labels "start"
+  let exit := freshName labels "exit"
   let build : BuildM Unit := do
-    addLoc "start"
+    addLoc start
     let prologue : List (Action × Option SourceRange) :=
       olds.map (fun (o, g, ty) => (.assign o (.read default g (some ty)), none)) ++
       pres.map fun (_, c) => (.assume (.holds c.expr), rangeOf c.md [c.expr])
-    let mut cur := "start"
+    let mut cur := start
     let mut i := 0
     for (a, r) in prologue do
       i := i + 1
-      let next := if i == prologue.length then cfg.entry else s!"start#{i}"
+      let next := if i == prologue.length then cfg.entry else s!"{start}#{i}"
       if next != cfg.entry then addLoc next
       addEdge cur next a r
       cur := next
-    if prologue.isEmpty then addEdge "start" cfg.entry (.assume .tt)
+    if prologue.isEmpty then addEdge start cfg.entry (.assume .tt)
     for (l, b) in cfg.blocks do
       addLoc l
       let last ← addCommands kindOf rangeOfAssert l l b.cmds
-      addTransfer "exit" last b.transfer
-    addLoc "exit"
+      addTransfer exit last b.transfer
+    addLoc exit
     for (l, c) in posts do
-      addCheck "exit" none l .ensures c.expr (rangeOf c.md [c.expr])
+      addCheck exit none l .ensures c.expr (rangeOf c.md [c.expr])
   let ((), s) ← build.run {}
-  return some <| contract { name, vars, initial := "start", locations := s.locations.toList,
-                            errors := s.errors.toList, edges := s.edges.toList }
+  return some <| contract { name, vars, dropped, initial := start,
+                            locations := s.locations.toList, errors := s.errors.toList,
+                            edges := s.edges.toList }
 
 /-- The graph of a lemma: one edge from the start to an error location. -/
 def lemmaGraph (l : Lemma) (md : MetaData Expression) : Except Failure Graph := do
   unless l.typeArgs.isEmpty do throw (.internalError s!"the polymorphic lemma '{l.name}'")
-  let vars ← collectVars l.name (freeVarsOf [l.e])
+  let (vars, dropped) ← collectVars l.name (freeVarsOf [l.e])
   let ((), s) ← (do
       addLoc "start"
       addCheck "start" none l.name .lemma l.e (rangeOf md [l.e]) : BuildM Unit).run {}
-  return { name := l.name, vars, initial := "start", locations := s.locations.toList,
+  return { name := l.name, vars, dropped, initial := "start", locations := s.locations.toList,
            errors := s.errors.toList, edges := s.edges.toList }
 
 /-- The graphs of a type-checked program, in the order of its declarations, and its axioms and
@@ -519,39 +538,117 @@ def declLines (text : String) : List String := Id.run do
         cur := ""
   return out.toList
 
+/-- The first line of an error message of the encoder, which may add the expression and further
+    detail on later lines. -/
+def firstLine (msg : Std.Format) : String :=
+  ((toString msg).splitOn "\n").headD "" |>.trimAscii.toString
+
+/-- `e` over-approximated because what it does has no SMT encoding, for the reason `why`: an
+    `assume` becomes `true` and an `assign` a `havoc`, and the edge gets an `abstraction`. -/
+def Edge.approximate (e : Edge) (why : String) : Edge :=
+  let action : Action := match e.action with
+    | .assign x _ => .havoc [x]
+    | .assume _ => .assume .tt
+    | .havoc xs => .havoc xs
+  { e with action, abstraction := some (match e.abstraction with
+      | some a => s!"{a}; {why}"
+      | none => why) }
+
+/-- `e` without the variables of `dropped`, which are not variables of its graph: an `assign` to
+    one becomes `true`, and a `havoc` of one leaves it out. Every read of such a variable makes its
+    edge over-approximated, so what it holds does not matter. -/
+def Edge.withoutVars (dropped : List (CoreIdent × String)) (e : Edge) : Edge :=
+  let isDropped (x : CoreIdent) := dropped.any (·.1 == x)
+  match e.action with
+  | .assign x _ => if isDropped x then { e with action := .assume .tt } else e
+  | .havoc xs =>
+    let ys := xs.filter (!isDropped ·)
+    { e with action := if ys.isEmpty then .assume .tt else .havoc ys }
+  | .assume _ => e
+
+/-- A graph and the SMT terms of its variables and edges, encoded as `encodeTerms` does. -/
+structure EncodedGraphOf where
+  graph : Graph
+  encoded : EncodedGraph
+
 open Strata.SMT in
 /-- Encodes the graphs `gs` and the facts `facts` of a program with environment `E`, in one SMT
     context, as `strata verify` encodes an obligation: the context starts with the datatypes of
     `E`, and the definitions of the functions the terms use are resolved from `E`'s factory.
-    Returns the terms of each graph, the terms of the facts, and the final context. -/
+
+    As `strata verify` fails only the obligations it cannot encode, an expression without an SMT
+    encoding fails only what needs it: a variable without one is left out of its graph, an edge
+    whose expressions have none (or read such a variable) is over-approximated (`Edge.approximate`),
+    and a fact without one is left out and reported with the reason. Returns each graph with the
+    terms of its variables and edges, each fact's term or why it has none, and the final context.
+    It fails only if the definitions of the functions the terms use cannot be encoded. -/
 def encodeTerms (E : Core.Env) (gs : List Graph) (facts : List (Nat × Fact)) :
-    Except Std.Format (List EncodedGraph × List Term × Core.SMT.Context) := do
+    Except Std.Format
+      (List EncodedGraphOf × List (Nat × Fact × Except String Term) × Core.SMT.Context) := do
   let factory := E.factory
   let mut ctx : Core.SMT.Context :=
     { Core.SMT.Context.default with datatypes := .ofFactory E.datatypes, useArrayTheory := true }
   let mut pending : Core.SMT.PendingFnQueue := {}
-  let mut encoded := #[]
+  -- The datatypes an encoding uses, and the definitions of the functions it calls, must be
+  -- encodable too; `strata verify` encodes both for each obligation. A definition is encoded
+  -- here only to check it: all of them are encoded once at the end.
+  let checked {α : Type} (r : Except Std.Format ((α × Core.SMT.PendingFnQueue) × Core.SMT.Context)) :
+      Except Std.Format ((α × Core.SMT.PendingFnQueue) × Core.SMT.Context) := do
+    let ((a, p), c) ← r
+    let c' ← processPendingFnDefs factory c p
+    Core.validateDatatypesForSMT c'.datatypes.factory c'.seenDatatypes c'.useArrayTheory
+    return ((a, p), c)
+  let mut out := #[]
   for g in gs do
     let mut ufs := #[]
+    let mut vars := #[]
+    let mut dropped := g.dropped
     for (x, ty) in g.vars do
-      let (uf, ctx') ← fvarToUF x ty ctx
-      ufs := ufs.push uf
-      ctx := ctx'
-    let (ts, ctx', pending') ← toSMTTerms factory
-      ((g.edges.flatMap (actionExprs ·.action)).map (annotate g.vars)) ctx pending
-    ctx := ctx'
-    pending := pending'
-    encoded := encoded.push { ufs := ufs.toList, terms := ts }
+      match checked ((fvarToUF x ty ctx).map fun (uf, c) => ((uf, pending), c)) with
+      | .ok ((uf, _), ctx') =>
+        -- A variable whose sort would be an array indexed by an array is encoded as a function
+        -- of arguments, which a variable of a graph cannot be.
+        unless uf.args.isEmpty do
+          dropped := dropped ++ [(x, s!"its type {Std.format ty} would be an array indexed by an \
+            array, which is encoded as a function of {uf.args.length} arguments")]
+          continue
+        ufs := ufs.push uf
+        vars := vars.push (x, ty)
+        ctx := ctx'
+      | .error e => dropped := dropped ++ [(x, firstLine e)]
+    let mut edges := #[]
+    let mut terms := #[]
+    for e0 in g.edges do
+      let e := e0.withoutVars dropped
+      let es := (actionExprs e.action).map (annotate g.vars)
+      let reads := es.flatMap fun x => (Lambda.LExpr.freeVars x).map (·.1)
+      match dropped.find? (reads.contains ·.1) with
+      | some (x, why) =>
+        edges := edges.push (e.approximate s!"variable '{x.name}' has no SMT encoding: {why}")
+      | none =>
+        match checked ((toSMTTerms factory es ctx pending).map fun (ts, c, p) => ((ts, p), c)) with
+        | .ok ((ts, pending'), ctx') =>
+          edges := edges.push e
+          terms := terms ++ ts
+          ctx := ctx'
+          pending := pending'
+        | .error err => edges := edges.push (e.approximate s!"no SMT encoding: {firstLine err}")
+    out := out.push { graph := { g with vars := vars.toList, dropped, edges := edges.toList },
+                      encoded := { ufs := ufs.toList, terms := terms.toList } }
   let mut factTerms := #[]
-  for (_, f) in facts do
-    let (t, ctx', pending') ← match f with
+  for (i, f) in facts do
+    let r := match f with
       | .axiom e => Core.SMT.encodeAssumptionItem factory e ctx pending
       | .distinct es => Core.SMT.encodeDistinctItem factory es ctx pending
-    factTerms := factTerms.push t
-    ctx := ctx'
-    pending := pending'
+    match checked (r.map fun (t, c, p) => ((t, p), c)) with
+    | .ok ((t, pending'), ctx') =>
+      factTerms := factTerms.push (i, f, .ok t)
+      ctx := ctx'
+      pending := pending'
+    | .error err => factTerms := factTerms.push (i, f, .error (firstLine err))
   let ctxEnd ← processPendingFnDefs factory ctx pending
-  return (encoded.toList, factTerms.toList, ctxEnd)
+  Core.validateDatatypesForSMT ctxEnd.datatypes.factory ctxEnd.seenDatatypes ctxEnd.useArrayTheory
+  return (out.toList, factTerms.toList, ctxEnd)
 
 open Strata.SMT in
 /-- The SMT-LIB text of a program's encoding: its declarations (sorts, datatypes, and the
@@ -686,13 +783,21 @@ def render (fm : Lean.FileMap) (source : String) (E : Core.Env) (gs : List Graph
   let (encoded, factTerms, ctx) ← match encodeTerms E gs facts with
     | .ok r => pure r
     | .error e => return .error (.knownLimitation s!"SMT encoding: {e}")
-  let vars : Std.HashSet Strata.SMT.UF := encoded.foldl (init := {}) fun s g => s.insertMany g.ufs
-  let (decls, axms, factStrs, rendered) ← match ← renderProgram ctx vars factTerms encoded with
+  let vars : Std.HashSet Strata.SMT.UF :=
+    encoded.foldl (init := {}) fun s g => s.insertMany g.encoded.ufs
+  let okFacts := factTerms.filterMap fun (i, _, r) => match r with
+    | .ok t => some (i, t)
+    | .error _ => none
+  let (decls, axms, factStrs, rendered) ←
+    match ← renderProgram ctx vars (okFacts.map (·.2)) (encoded.map (·.encoded)) with
     | .ok r => pure r
     | .error e => return .error (.internalError s!"SMT-LIB rendering: {e}")
-  let graphs := (gs.zip rendered).map fun (g, (names, sorts, strs)) =>
+  let graphs := (encoded.zip rendered).map fun (eg, (names, sorts, strs)) =>
+    let g := withoutFacts eg.graph (factTerms.filterMap fun (i, f, r) => match r with
+      | .error why => if i < eg.graph.declIndex then some (f, why) else none
+      | .ok _ => none)
     -- The axioms of the functions, then the facts declared before the graph's declaration.
-    let axioms := axms ++ ((facts.zip factStrs).filter (·.1.1 < g.declIndex)).map (·.2)
+    let axioms := axms ++ ((okFacts.zip factStrs).filter (·.1.1 < g.declIndex)).map (·.2)
     graphJson fm "    " g names sorts strs axioms
   return .ok <| "{\n" ++
     "  \"format\": \"cfg-smt\",\n" ++
@@ -702,6 +807,23 @@ def render (fm : Lean.FileMap) (source : String) (E : Core.Env) (gs : List Graph
     s!"  \"declarations\": {jsonLines "  " (decls.map q)},\n" ++
     s!"  \"graphs\": {jsonLines "  " graphs}\n" ++
     "}\n"
+where
+  /-- `g` when the facts `left` that hold in it have no SMT encoding and are not among its
+      axioms: it has more runs than the program, so it starts with an edge with `abstraction`
+      for each of them. These edges come first and have no terms. -/
+  withoutFacts (g : Graph) (left : List (Fact × String)) : Graph := Id.run do
+    let mut g := g
+    for (f, why) in left.reverse do
+      let es := match f with | .axiom e => [e] | .distinct es => es
+      let what := match f with | .axiom _ => "an axiom" | .distinct _ => "a distinct declaration"
+      let l := freshName (g.locations ++ g.errors.map (·.id)) s!"{g.initial}'"
+      g := { g with
+        initial := l
+        locations := l :: g.locations
+        edges := { src := l, dst := g.initial, action := .assume .tt, range := es.head?.bind exprRange?,
+                   abstraction := some s!"{what} that holds here has no SMT encoding: {why}" }
+                 :: g.edges }
+    return g
 
 /-- The phases run before the export, as in `strata verify`: type checking, and call
     elimination, which replaces each call by the contract of its callee. -/
