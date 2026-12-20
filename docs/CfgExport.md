@@ -218,7 +218,7 @@ reachable only through such an edge, the program may not cover it, and a tool sh
 | Loop | A cycle. The loop is not cut. Its invariants are checked at the loop head like asserts. |
 | `decreases m` | Checks that `m` is not negative when an iteration starts and is smaller when it ends. |
 | Call | The contract of the callee: `requires` is checked (kind `requires`) and then assumed, `free requires` is assumed, outputs are set to arbitrary values, and `ensures` is assumed. If the callee has a body, the edge that assumes its `ensures` has `abstraction`, as the body may do less than the contract allows. A callee without a body means its contract, so the edges are exact. |
-| `cfg` body | Its blocks, under their own labels. The invariants of a block, `@[loopInvariant = (e)]`, are checked each time the block is entered. |
+| `cfg` body | Its blocks, under their own labels. The invariants of a block, `@[loopInvariant = (e)]`, are checked each time the block is entered. A block that cannot be reached from the entry is kept, but its invariants are not read, as `strata verify --vcgen symexec` never enters it. |
 | Lemma | One graph with one edge to an error location. Strata adds lemmas of its own, such as the termination of a recursive function. |
 | Function | `define-fun` in `declarations`, or `declare-fun` without a body. A recursive function is declared, and its equations, one for each constructor of its `@[cases]` parameter, are `axioms` of every graph. |
 | Type declaration, datatype | `declare-sort`, `declare-datatype(s)`. |

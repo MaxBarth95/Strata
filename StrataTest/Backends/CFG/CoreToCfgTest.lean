@@ -1035,3 +1035,21 @@ cfg start {
   }
 };
 "
+
+-- The invariants of an unreachable block are not read, as `strata verify --vcgen symexec` never
+-- enters the block; here one is a string rather than an expression.
+/--
+info: declarations: 0
+graph P: 0 axioms, variables [y : Int]
+-/
+#guard_msgs in
+#eval run "UnreachableInvariant.core.st" (summary := true) "program Core;
+procedure P(out y : int)
+spec { ensures [y0]: (y == 0); }
+cfg entry {
+  entry: { y := 0; goto done; }
+  @[loopInvariant = \"y >= 0\"]
+  dead: { goto done; }
+  done: { return; }
+};
+"

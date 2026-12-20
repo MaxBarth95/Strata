@@ -869,6 +869,28 @@ def withCfgBodiesAside {ε σ : Type} (p : Program)
         | none => d
       | d => d }, st)
 
+/-- The labels of the blocks of `cfg` reachable from its entry. -/
+def reachableBlocks (cfg : CFG String (DetBlock String Command Expression)) :
+    Std.HashSet String := Id.run do
+  let succs (l : String) : List String := match cfg.blocks.lookup l with
+    | some b => match b.transfer with
+      | .goto _ lt lf _ => [lt, lf]
+      | .finish _ => []
+    | none => []
+  let mut seen : Std.HashSet String := {}
+  let mut todo := [cfg.entry]
+  -- Each block is expanded at most once.
+  let mut fuel := cfg.blocks.length + 1
+  while fuel > 0 do
+    fuel := fuel - 1
+    match todo with
+    | [] => break
+    | _ =>
+      let next := todo.filter (!seen.contains ·)
+      seen := seen.insertMany next
+      todo := next.flatMap succs
+  return seen
+
 /-- `p` with the loop invariants of each `cfg` body, `@[loopInvariant = (e)]` on a block, as
     asserts at the start of the block, labelled `cfgInvariantPrefix ++ "<block>_<i>"`. The loop
     stays: the invariant is checked whenever the block is entered. `precondElim` refuses a block
@@ -878,8 +900,12 @@ def cfgInvariantsToAsserts (p : Program) : Except Failure Program := do
     | .proc proc md =>
       match proc.body with
       | .cfg cfg o => do
+        let reachable := reachableBlocks cfg
         let blocks ← cfg.blocks.mapM fun (l, b) => do
-          let invs ← match CFGLoopElim.loopInvariants proc.header.name.name l b with
+          -- As in `strata verify --vcgen symexec`, which never enters an unreachable block, the
+          -- invariants of such a block are not read; no run checks them.
+          let invs ← if !reachable.contains l then pure [] else
+            match CFGLoopElim.loopInvariants proc.header.name.name l b with
             | .ok invs => pure invs
             | .error msg => throw (.inputError msg)
           let asserts : List Command := invs.zipIdx.map fun (e, i) =>
