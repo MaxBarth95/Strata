@@ -838,7 +838,7 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
   | some (kind, c) =>
     let adtApp := fun (args : List Term) (retty : TermType) =>
         /-
-        Note: testers use constructor, translated in `Op.mkName` to is-foo
+        Note: testers use the constructor name; the SMT-LIB printer writes `((_ is foo) t)`
         Selectors use full function name (Datatype..fieldName) for uniqueness.
         Unsafe selectors (e.g. List..head!) use the safe name (List..head).
         -/

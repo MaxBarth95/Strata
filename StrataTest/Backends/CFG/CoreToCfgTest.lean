@@ -735,7 +735,7 @@ info: {
         {"id": "error#0", "error": {"label": "len_terminates_0", "kind": "lemma", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}}
       ],
       "edges": [
-        {"from": "start", "to": "error#0", "assume": "(not (forall ((xs IntList)) (=> (forall ((x IntList)) (! (>= (IntList..adtRank x) 0) :pattern ((IntList..adtRank x)))) (=> (forall ((hd Int) (tl IntList)) (! (< (IntList..adtRank tl) (IntList..adtRank ((as Cons IntList) hd tl))) :pattern ((IntList..adtRank ((as Cons IntList) hd tl))))) (=> (forall ((x IntList)) (! (=> (not (|is-Nil| x)) (>= (IntList..adtRank x) 1)) :pattern ((IntList..adtRank x)))) (=> (not (|is-Nil| xs)) (< (IntList..adtRank (IntList..tl xs)) (IntList..adtRank xs))))))))", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}
+        {"from": "start", "to": "error#0", "assume": "(not (forall ((xs IntList)) (=> (forall ((x IntList)) (! (>= (IntList..adtRank x) 0) :pattern ((IntList..adtRank x)))) (=> (forall ((hd Int) (tl IntList)) (! (< (IntList..adtRank tl) (IntList..adtRank ((as Cons IntList) hd tl))) :pattern ((IntList..adtRank ((as Cons IntList) hd tl))))) (=> (forall ((x IntList)) (! (=> (not ((_ is Nil) x)) (>= (IntList..adtRank x) 1)) :pattern ((IntList..adtRank x)))) (=> (not ((_ is Nil) xs)) (< (IntList..adtRank (IntList..tl xs)) (IntList..adtRank xs))))))))", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}
       ]
     },
     {
@@ -751,7 +751,7 @@ info: {
         {"id": "error#0", "error": {"label": "len_body_calls_IntList..tl_0", "kind": "lemma", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}}
       ],
       "edges": [
-        {"from": "start", "to": "error#0", "assume": "(not (forall ((xs IntList)) (=> (not (|is-Nil| xs)) (|is-Cons| xs))))", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}
+        {"from": "start", "to": "error#0", "assume": "(not (forall ((xs IntList)) (=> (not ((_ is Nil) xs)) ((_ is Cons) xs))))", "range": {"startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 72}}
       ]
     },
     {

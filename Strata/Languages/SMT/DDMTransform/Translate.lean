@@ -270,11 +270,12 @@ partial def translateFromTerm (t:SMT.Term): Except String (SMTDDM.Term Provenanc
         (smtAnn #[.ind_numeral smtProv n₁, .ind_numeral smtProv n₂])
       return mk_qual_identifier (.qi_ident smtProv iden)
     | .datatype_op .tester name =>
-      -- `is-` is SMT-LIB's spelling for a tester, not part of the name, so only
-      -- the constructor name is escaped. The solver derives the tester from the
-      -- constructor as *declared*, so this has to match the declaration's
-      -- spelling of the name and nothing more.
-      let iden := mkOperatorIdentifier ("is-" ++ SMT.Symbol.escapeForSMT name)
+      -- SMT-LIB 2.6 spells the tester of constructor `C` as the indexed identifier
+      -- `(_ is C)`; `is-C` is an extension of some solvers that other tools reject.
+      -- The constructor is escaped as in its declaration, from which the solver
+      -- derives the tester.
+      let iden := SMTIdentifier.iden_indexed smtProv (mkOperatorSymbolWrapped "is")
+        (smtAnn #[.ind_symbol smtProv (mkIdentSymbolWrapped name)])
       return mk_qual_identifier (.qi_ident smtProv iden)
     | _ =>
       -- `op.mkName` yields a builtin operator spelling for most ops, but a
