@@ -28,7 +28,8 @@ This is a design decision, and it holds for every change of the writer, the form
 So whether a program can be checked depends only on the reader. Support for a new construct is added in the reader;
 the writer and the format stay as they are, unless the format cannot express the construct.
 
-Strata's writer upholds this but for the cases listed in [Writing the format with Strata](#writing-the-format-with-strata).
+Strata's writer upholds this; [Writing the format with Strata](#writing-the-format-with-strata) lists where it is less
+precise than `strata verify`.
 
 ## Example
 
@@ -254,10 +255,10 @@ The exit code is 0 on success, 1 for a program that does not parse or type-check
 (such as a recursive function without a termination measure), 3 for an internal error, and 4 for a construct that
 cannot be exported. The message names the construct. Nothing is left out silently.
 
-By the rule in [Who supports what](#who-supports-what), exit code 4 is only for constructs that Strata cannot handle
-either. One refusal is left that `strata verify --vcgen symexec` does not share, and it is to be removed: a lambda, or a
-string of a dialect other than Core, inside a `cfg` body. The phases that remove them do not take `cfg` bodies, so the
-exporter runs them with these bodies set aside.
+By the rule in [Who supports what](#who-supports-what), exit codes 1 and 4 are only for programs that `strata verify`
+fails on as a whole as well. One construct is exported less precisely than `strata verify --vcgen symexec` checks it: a
+lambda inside a `cfg` body. The phase that lifts lambdas does not take `cfg` bodies, so such a lambda has no SMT encoding
+and the edges that need it are over-approximated (see below), while symbolic execution reduces it.
 
 ### Expressions without an SMT encoding
 

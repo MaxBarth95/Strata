@@ -40,10 +40,10 @@ axioms of the graphs, encoded by the encoder of `strata verify` in one context f
 program (`encodeTerms`, `renderProgram`). The phases after the export's own are those of
 `strata verify` that keep loops (`phasesAfter`).
 
-### Not supported yet
+### Less precise than `strata verify`
 
-A lambda or a string of another dialect inside a `cfg` body. Each is rejected as a known
-limitation that names it, rather than dropped.
+A lambda inside a `cfg` body: `lambdaLift` does not take `cfg` bodies, so it has no SMT encoding
+and the edges that need it are over-approximated, while symbolic execution reduces it.
 -/
 
 namespace CoreToCfg
