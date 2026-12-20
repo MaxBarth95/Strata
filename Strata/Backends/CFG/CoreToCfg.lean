@@ -834,16 +834,19 @@ def phasesBefore : List Core.PipelinePhase :=
 /-- The phases of `strata verify` run after `cfgInvariantsToAsserts` that keep loops: the checks
     of the preconditions of built-in operations such as `int.safeDiv` (`precondElim`), and the
     phases that make the program first-order and monomorphic, so that the SMT encoder takes it.
-    `firstOrderPhases` and `separateVarNames` follow. -/
+    `betaReducePhases`, `lambdaLiftPhases`, `stringPhases` and `separateVarNames` follow. -/
 def phasesAfter : List Core.PipelinePhase :=
   [Strata.Core.passTermCheck, Strata.Core.passPrecondElim, Strata.Core.passSeqTotalize,
    Strata.Core.passGenOpaqueTypeParams, Strata.Core.passMonomorphizeFunctions,
    Strata.Core.passRecursiveAxioms]
 
-/-- The phases that remove lambdas and strings of other dialects. They do not take `cfg`
-    bodies, so they run with them set aside (`withCfgBodiesAside`). -/
-def firstOrderPhases : List Core.PipelinePhase :=
-  [Strata.Core.passBetaReduce, Strata.Core.passLambdaLift, Strata.Core.passStringsToSmt]
+/-- The phases that remove lambdas and strings of other dialects. `betaReduce` and `stringsToSmt`
+    rewrite `cfg` bodies too; `lambdaLift` does not take them, so it runs with them set aside
+    (`withCfgBodiesAside`). A lambda left in a `cfg` body has no SMT encoding, so the edges that
+    need it are over-approximated. -/
+def betaReducePhases : List Core.PipelinePhase := [Strata.Core.passBetaReduce]
+def lambdaLiftPhases : List Core.PipelinePhase := [Strata.Core.passLambdaLift]
+def stringPhases : List Core.PipelinePhase := [Strata.Core.passStringsToSmt]
 
 /-- `run` applied to `p` with each `cfg` body set aside: the procedure is given to `run` without
     a body, and gets its body back afterwards. So `run` rewrites functions, contracts and
@@ -902,12 +905,12 @@ def cfgInvariantsToAsserts (p : Program) : Except Failure Program := do
       | .cfg cfg o => do
         let reachable := reachableBlocks cfg
         let blocks ← cfg.blocks.mapM fun (l, b) => do
-          -- As in `strata verify --vcgen symexec`, which never enters an unreachable block, the
-          -- invariants of such a block are not read; no run checks them.
-          let invs ← if !reachable.contains l then pure [] else
-            match CFGLoopElim.loopInvariants proc.header.name.name l b with
+          -- `strata verify --vcgen symexec` never enters an unreachable block, so it accepts one
+          -- whose invariants are not expressions. Such invariants are left out: no run checks
+          -- them.
+          let invs ← match CFGLoopElim.loopInvariants proc.header.name.name l b with
             | .ok invs => pure invs
-            | .error msg => throw (.inputError msg)
+            | .error msg => if reachable.contains l then throw (.inputError msg) else pure []
           let asserts : List Command := invs.zipIdx.map fun (e, i) =>
             let md' := match exprRange? e, e.metadata.uri with
               | some r, some u => MetaData.ofSourceRange u r
@@ -943,9 +946,15 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
   let (program, state) ← match ← (Core.runTransforms program phasesAfter state).toBaseIO with
     | .ok r => pure r
     | .error e => return .error (errorOf e)
-  let firstOrder ← withCfgBodiesAside program fun p =>
-    (Core.runTransforms p firstOrderPhases state).toBaseIO
-  let (program, state) ← match firstOrder with
+  let (program, state) ← match ← (Core.runTransforms program betaReducePhases state).toBaseIO with
+    | .ok r => pure r
+    | .error e => return .error (errorOf e)
+  let lifted ← withCfgBodiesAside program fun p =>
+    (Core.runTransforms p lambdaLiftPhases state).toBaseIO
+  let (program, state) ← match lifted with
+    | .ok r => pure r
+    | .error e => return .error (errorOf e)
+  let (program, state) ← match ← (Core.runTransforms program stringPhases state).toBaseIO with
     | .ok r => pure r
     | .error e => return .error (errorOf e)
   let (program, state) ←
