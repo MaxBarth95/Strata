@@ -63,6 +63,8 @@ structure SMTLibSolverState where
   termStrings : Std.HashMap Term String := {}
   /-- Caches `TermType → full SMT-LIB string` via `SMTDDM.termTypeToString`. -/
   typeStrings : Std.HashMap TermType String := {}
+  /-- Whether testers are written `(_ is C)` rather than `is-C` (`SMTDDM.translateFromTerm`). -/
+  indexedTesters : Bool := false
 
 def SMTLibSolverState.init : SMTLibSolverState := {}
 
@@ -205,7 +207,7 @@ def flush : SolverM Unit := do
 /-- Convert a `Term` to its SMT-LIB string, using the `SMTLibSolverState` cache. -/
 def termToSMTString (t : Term) : SolverEncodingM String := do
   if let (.some s) := (← get).termStrings.get? t then return s
-  match Strata.SMTDDM.termToString t with
+  match Strata.SMTDDM.termToString t (← get).indexedTesters with
   | .ok s =>
     modify fun st => { st with termStrings := st.termStrings.insert t s }
     return s

@@ -220,7 +220,13 @@ def termToSExpr (t : SMTDDM.Term Provenance)
   | _ => throw s!"Doesn't know how to convert {repr t} to SMTDDM.SExpr"
   decreasing_by cases args; term_by_mem
 
-partial def translateFromTerm (t:SMT.Term): Except String (SMTDDM.Term Provenance) := do
+/-- The SMT-LIB term of `t`. A tester of constructor `C` is written `(_ is C)`, the spelling of
+SMT-LIB 2.6, when `indexedTesters` holds, and `is-C` otherwise. Z3 and cvc5 accept both, but Z3
+reports `(_ is C)` as ambiguous when `C` belongs to a parametric datatype used at two sorts, so the
+solvers Strata runs get `is-C`, while files for other tools get `(_ is C)`. -/
+partial def translateFromTerm (t:SMT.Term) (indexedTesters : Bool := false) :
+    Except String (SMTDDM.Term Provenance) := do
+  let translateFromTerm := (translateFromTerm · indexedTesters)
   match t with
   | .prim p => translateFromTermPrim p
   | .var v =>
@@ -270,12 +276,12 @@ partial def translateFromTerm (t:SMT.Term): Except String (SMTDDM.Term Provenanc
         (smtAnn #[.ind_numeral smtProv n₁, .ind_numeral smtProv n₂])
       return mk_qual_identifier (.qi_ident smtProv iden)
     | .datatype_op .tester name =>
-      -- SMT-LIB 2.6 spells the tester of constructor `C` as the indexed identifier
-      -- `(_ is C)`; `is-C` is an extension of some solvers that other tools reject.
-      -- The constructor is escaped as in its declaration, from which the solver
-      -- derives the tester.
-      let iden := SMTIdentifier.iden_indexed smtProv (mkOperatorSymbolWrapped "is")
-        (smtAnn #[.ind_symbol smtProv (mkIdentSymbolWrapped name)])
+      -- `(_ is C)` is an indexed identifier whose index is the constructor, escaped as in its
+      -- declaration; `is-C` is one symbol, escaped as a whole.
+      let iden := if indexedTesters then
+          SMTIdentifier.iden_indexed smtProv (mkOperatorSymbolWrapped "is")
+            (smtAnn #[.ind_symbol smtProv (mkIdentSymbolWrapped name)])
+        else mkOperatorIdentifier ("is-" ++ SMT.Symbol.escapeForSMT name)
       return mk_qual_identifier (.qi_ident smtProv iden)
     | _ =>
       -- `op.mkName` yields a builtin operator spelling for most ops, but a
@@ -330,8 +336,9 @@ private def dummy_prg_for_toString :=
      Strata.SMT]
   Program.create dialect_map "SMT" #[]
 
-def termToString (t:SMT.Term): Except String String := do
-  let ddm_term <- translateFromTerm t
+/-- The SMT-LIB text of `t`; `indexedTesters` as for `translateFromTerm`. -/
+def termToString (t:SMT.Term) (indexedTesters : Bool := false) : Except String String := do
+  let ddm_term <- translateFromTerm t indexedTesters
   let ddm_ast := SMTDDM.Term.toAst ddm_term
   let ctx := dummy_prg_for_toString.formatContext {
     customStringEscaper := some SMT.StringLit.escapeSMTStringLit

@@ -668,7 +668,9 @@ def renderProgram (ctx : Core.SMT.Context) (vars : Std.HashSet UF) (factTerms : 
     let axms ← ctx.axms.toList.mapM fun t => do Solver.termToSMTString (← Encoder.encodeTerm t)
     let facts ← factTerms.mapM fun t => do Solver.termToSMTString (← Encoder.encodeTerm t)
     return (axms, facts)
+  -- Testers are written `(_ is C)`, as SMT-LIB 2.6 does, not as the solvers' `is-C`.
   let (r, text, solverState) ← Solver.recordToString ((declare.run EncoderState.init).run)
+    { indexedTesters := true }
   match r with
   | .error e => return .error s!"{repr e}"
   | .ok ((axms, facts), encState) =>

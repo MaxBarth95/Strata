@@ -14,6 +14,7 @@ Exit code: 0 if every error location is `not reached` and every cover location `
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 
@@ -124,8 +125,16 @@ def query(declarations, graph, error, bound, with_abstraction):
     return "\n".join(lines) + "\n"
 
 
+def z3_testers(text):
+    """`((_ is C) t)` as `(is-C t)`: z3 reports `(_ is C)` as ambiguous when `C` belongs to a parametric
+    datatype used at two sorts, and accepts its own spelling `is-C`."""
+    return re.sub(r"\(\(_ is (\|[^|]*\||[^\s()|]+)\) ",
+                  lambda m: f"(|is-{m[1][1:-1]}| " if m[1].startswith("|") else f"(is-{m[1]} ", text)
+
+
 def solve(text, timeout):
-    out = subprocess.run(["z3", "-in", "smtlib2_compliant=true", f"-T:{timeout}"], input=text, capture_output=True, text=True).stdout
+    out = subprocess.run(["z3", "-in", "smtlib2_compliant=true", f"-T:{timeout}"], input=z3_testers(text),
+                         capture_output=True, text=True).stdout
     require("(error" not in out, f"z3 rejects the formulas: {out.strip()}")
     return out.split()[-1] if out.split() else "unknown"
 

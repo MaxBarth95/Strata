@@ -156,6 +156,10 @@ Every edge has exactly one of `assume`, `assign` and `havoc`.
 - They are well-sorted without implicit conversions: where a `Real` is expected, the text has `1.0` or `(to_real i)`, not `1`.
 - The name of a variable is spelled the same way everywhere in a graph, including the bars of a quoted symbol such as
   `|old g|`.
+- The tester of a datatype constructor `C` is written `((_ is C) t)`, as in SMT-LIB 2.6, not as z3's and cvc5's
+  `(is-C t)`. z3 reports `(_ is C)` as ambiguous when `C` belongs to a parametric datatype that the file uses at two
+  sorts; a reader that passes the text to z3 can write the tester as `is-C` (or `|is-C|` for a quoted `C`), as
+  `check_cfg.py` does.
 
 #### Symbols new in SMT-LIB 2.7
 
