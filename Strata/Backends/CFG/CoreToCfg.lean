@@ -596,6 +596,13 @@ def Edge.approximate (e : Edge) (why : String) : Edge :=
       | some a => s!"{a}; {why}"
       | none => why) }
 
+/-- `e` with the `abstraction` `why` added: its action stays, but it may allow runs the program
+    does not have. -/
+def Edge.markAbstraction (e : Edge) (why : String) : Edge :=
+  { e with abstraction := some (match e.abstraction with
+      | some a => s!"{a}; {why}"
+      | none => why) }
+
 /-- `e` without the variables of `dropped`, which are not variables of its graph: an `assign` to
     one becomes `true`, and a `havoc` of one leaves it out. Every read of such a variable makes its
     edge over-approximated, so what it holds does not matter. -/
@@ -607,6 +614,52 @@ def Edge.withoutVars (dropped : List (CoreIdent × String)) (e : Edge) : Edge :=
     let ys := xs.filter (!isDropped ·)
     { e with action := if ys.isEmpty then .assume .tt else .havoc ys }
   | .assume _ => e
+
+/-- The names of the functions `e` applies. -/
+partial def opsOf (e : Expression.Expr) : List String :=
+  match e with
+  | .op _ n _ => [n.name]
+  | .abs _ _ _ b => opsOf b
+  | .quant _ _ _ _ tr b => opsOf tr ++ opsOf b
+  | .app _ f a => opsOf f ++ opsOf a
+  | .ite _ c t f => opsOf c ++ opsOf t ++ opsOf f
+  | .eq _ a b => opsOf a ++ opsOf b
+  | _ => []
+
+/-- The functions of `E` that the SMT encoding leaves without a definition although the program
+    defines them, as `strata verify` does: a recursive function with a body and no axioms (its
+    per-constructor axioms, when it has them, carry its definition). `strata verify` decides a call
+    of one only when its evaluator unfolds it, on arguments that are values. -/
+def undefinedFns (E : Core.Env) : List String :=
+  (E.factory.toArray.filter fun f => f.isRecursive && f.body.isSome && f.axioms.isEmpty).toList.map
+    (·.name.name)
+
+/-- The functions whose meaning in the SMT encoding depends on one of `undefined`: those, the
+    program's functions whose bodies apply one, and the program's functions applied by an axiom
+    (of a function, or a fact of `facts`) that applies one. An edge that applies none of them
+    means what it means in the program. -/
+def dependentFns (E : Core.Env) (p : Program) (undefined : List String)
+    (facts : List Expression.Expr) : List String := Id.run do
+  let own : List String := p.decls.flatMap fun d => match d with
+    | .func f _ => [f.name.name]
+    | .recFuncBlock fs _ => fs.map (·.name.name)
+    | _ => []
+  let fns := E.factory.toArray.toList.filter (own.contains ·.name.name)
+  let axioms := facts ++ fns.flatMap (·.axioms)
+  let mut dep := undefined
+  -- Each round adds a function or stops.
+  let mut fuel := own.length + 1
+  while fuel > 0 do
+    fuel := fuel - 1
+    let hits (e : Expression.Expr) := (opsOf e).any dep.contains
+    let fromBodies := fns.filterMap fun f => match f.body with
+      | some b => if hits b then some f.name.name else none
+      | none => none
+    let fromAxioms := (axioms.filter hits).flatMap fun e => (opsOf e).filter own.contains
+    let next := (fromBodies ++ fromAxioms).filter (!dep.contains ·)
+    if next.isEmpty then break
+    dep := dep ++ next.eraseDups
+  return dep
 
 /-- A graph and the SMT terms of its variables and edges, encoded as `encodeTerms` does. -/
 structure EncodedGraphOf where
@@ -624,10 +677,20 @@ open Strata.SMT in
     and a fact without one is left out and reported with the reason. Returns each graph with the
     terms of its variables and edges, each fact's term or why it has none, and the final context.
     It fails only if the definitions of the functions the terms use cannot be encoded. -/
-def encodeTerms (E : Core.Env) (gs : List Graph) (facts : List (Nat × Fact)) :
+def encodeTerms (E : Core.Env) (p : Program) (gs : List Graph) (facts : List (Nat × Fact)) :
     Except Std.Format
       (List EncodedGraphOf × List (Nat × Fact × Except String Term) × Core.SMT.Context) := do
   let factory := E.factory
+  -- A call of a function the encoding leaves undefined is unfolded where `strata verify`'s
+  -- evaluator unfolds it; an edge that still depends on one over-approximates the program.
+  let undefined := undefinedFns E
+  let unfold (e : Expression.Expr) : Expression.Expr :=
+    if (opsOf e).any undefined.contains then E.exprEval e else e
+  let facts := facts.map fun (i, f) => (i, match f with
+    | .axiom e => Fact.axiom (unfold e)
+    | .distinct es => .distinct (es.map unfold))
+  let dependent := dependentFns E p undefined (facts.flatMap fun (_, f) => match f with
+    | .axiom e => [e] | .distinct es => es)
   let mut ctx : Core.SMT.Context :=
     { Core.SMT.Context.default with datatypes := .ofFactory E.datatypes, useArrayTheory := true }
   let mut pending : Core.SMT.PendingFnQueue := {}
@@ -662,7 +725,11 @@ def encodeTerms (E : Core.Env) (gs : List Graph) (facts : List (Nat × Fact)) :
     let mut terms := #[]
     for e0 in g.edges do
       let e := e0.withoutVars dropped
-      let es := (actionExprs e.action).map (annotate g.vars)
+      let es := (actionExprs e.action).map (unfold ∘ annotate g.vars)
+      let e := match (es.flatMap opsOf).find? dependent.contains with
+        | some f => e.markAbstraction s!"it applies '{f}', which depends on a recursive \
+            function without an SMT definition (strata verify unfolds one only on values)"
+        | none => e
       let reads := es.flatMap fun x => (Lambda.LExpr.freeVars x).map (·.1)
       match dropped.find? (reads.contains ·.1) with
       | some (x, why) =>
@@ -822,9 +889,9 @@ where
 
 /-- The `cfg-smt` document of the graphs `gs` of a program with environment `E` and facts
     `facts`. -/
-def render (fm : Lean.FileMap) (source : String) (E : Core.Env) (gs : List Graph)
+def render (fm : Lean.FileMap) (source : String) (E : Core.Env) (p : Program) (gs : List Graph)
     (facts : List (Nat × Fact)) : IO (Except Failure String) := do
-  let (encoded, factTerms, ctx) ← match encodeTerms E gs facts with
+  let (encoded, factTerms, ctx) ← match encodeTerms E p gs facts with
     | .ok r => pure r
     | .error e => return .error (.knownLimitation s!"SMT encoding: {e}")
   let vars : Std.HashSet Strata.SMT.UF :=
@@ -1010,7 +1077,7 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
     | .error e => return .error e
   match programGraphs program with
   | .error e => return .error e
-  | .ok (gs, facts) => render ictx.fileMap source E gs facts
+  | .ok (gs, facts) => render ictx.fileMap source E program gs facts
 
 end -- public section
 

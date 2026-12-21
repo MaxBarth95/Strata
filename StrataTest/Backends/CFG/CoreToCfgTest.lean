@@ -1126,3 +1126,37 @@ procedure P(x : int, out r : int) {
   b: { exit b; assert [sk]: false; cover [skc]: true; }
 };
 "
+
+/-! ## Recursive functions without an SMT definition
+
+A recursive function with a body and no per-constructor axioms is uninterpreted in the SMT
+encoding, as in `strata verify`, whose evaluator unfolds a call of one only on arguments that are
+values. The export unfolds such calls too (`lit`), and marks an edge that still applies the function,
+or a function whose body applies it (`b`), with `abstraction` (`sym`). -/
+
+/--
+info: declarations: 3
+graph a_terminates_0: 0 axioms, variables []
+graph a_terminates_1: 0 axioms, variables []
+graph b_terminates_0: 0 axioms, variables []
+graph b_terminates_1: 0 axioms, variables []
+graph Q: 0 axioms, variables [x : Int]
+  exit -> error#1: it applies 'a', which depends on a recursive function without an SMT definition (strata verify unfolds one only on values)
+  exit -> error#2: it applies 'c', which depends on a recursive function without an SMT definition (strata verify unfolds one only on values)
+-/
+#guard_msgs in
+#eval run "RecUndefined.core.st" (summary := true) (approximations := true) "program Core;
+rec function a(n : int) : int
+  decreases n
+{ if int.le(n, 0) then 0 else int.add(1, b(int.sub(n, 1))) }
+function b(n : int) : int
+  decreases n
+{ if int.le(n, 0) then 0 else a(int.sub(n, 1)) };
+function c(n : int) : int { int.add(b(n), 1) }
+procedure Q(x : int) spec {
+  requires int.le(0, x);
+  ensures [lit]: a(4) == 2;
+  ensures [sym]: int.le(0, a(int.add(x, 1)));
+  ensures [viaC]: int.le(1, c(x));
+} { };
+"
