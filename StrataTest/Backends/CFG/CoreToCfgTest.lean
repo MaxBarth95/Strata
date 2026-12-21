@@ -1160,3 +1160,20 @@ procedure Q(x : int) spec {
   ensures [viaC]: int.le(1, c(x));
 } { };
 "
+
+-- An axiom is not unfolded, as in `strata verify`: unfolded, `sumTo(3) == 7` would be `false`
+-- and the lemma would hold.
+/--
+info: declarations: 1
+graph sumTo_terminates_0: 0 axioms, variables []
+graph sumTo_terminates_1: 0 axioms, variables []
+graph lc: 1 axioms, variables []
+-/
+#guard_msgs in
+#eval run "RecAxiom.core.st" (summary := true) (approximations := true) "program Core;
+rec function sumTo(n : int) : int
+  decreases n
+{ if int.le(n, 0) then 0 else int.add(n, sumTo(int.sub(n, 1))) };
+axiom [bad]: sumTo(3) == 7;
+lemma [lc]: int.gt(1, 2);
+"

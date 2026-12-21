@@ -681,14 +681,13 @@ def encodeTerms (E : Core.Env) (p : Program) (gs : List Graph) (facts : List (Na
     Except Std.Format
       (List EncodedGraphOf × List (Nat × Fact × Except String Term) × Core.SMT.Context) := do
   let factory := E.factory
-  -- A call of a function the encoding leaves undefined is unfolded where `strata verify`'s
-  -- evaluator unfolds it; an edge that still depends on one over-approximates the program.
+  -- A call of a function the encoding leaves undefined is unfolded in edges, where
+  -- `strata verify`'s evaluator unfolds it; an edge that still depends on one over-approximates
+  -- the program. Axioms are not unfolded, as in `strata verify`: unfolded, an axiom such as
+  -- `f(3) == 7` would become `false` and every check would hold.
   let undefined := undefinedFns E
   let unfold (e : Expression.Expr) : Expression.Expr :=
     if (opsOf e).any undefined.contains then E.exprEval e else e
-  let facts := facts.map fun (i, f) => (i, match f with
-    | .axiom e => Fact.axiom (unfold e)
-    | .distinct es => .distinct (es.map unfold))
   let dependent := dependentFns E p undefined (facts.flatMap fun (_, f) => match f with
     | .axiom e => [e] | .distinct es => es)
   let mut ctx : Core.SMT.Context :=
