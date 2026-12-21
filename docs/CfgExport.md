@@ -220,6 +220,8 @@ reachable only through such an edge, the program may not cover it, and a tool sh
 | `old g` of an `inout` parameter | A variable that is assigned the value of `g` at the start. |
 | `assert e` | An edge with `(not e)` to an error location, and an edge with `true` onward. Later checks do not assume `e`. |
 | `cover e` | An edge with `e` to a cover location, and an edge with `true` onward. |
+| `cover e` that no run reaches, such as one after an `exit` | A cover location with no edge into it, so it is not covered, as `strata verify` fails such a cover. An `assert` there is left out, as it holds. |
+| A check over a function type (lambda lifting marks it) | A solver's model may hold only some of the functions of a function type, so `strata verify` reports a counterexample of such a check as unknown. The edge of Strata's marker before the check, or for a lemma an edge `true` before its check, has `abstraction`. |
 | Loop | A cycle. The loop is not cut. Its invariants are checked at the loop head like asserts. |
 | `decreases m` | Checks that `m` is not negative when an iteration starts and is smaller when it ends. |
 | Call | The contract of the callee: `requires` is checked (kind `requires`) and then assumed, `free requires` is assumed, outputs are set to arbitrary values, and `ensures` is assumed. If the callee has a body, the edge that assumes its `ensures` has `abstraction`, as the body may do less than the contract allows. A callee without a body means its contract, so the edges are exact. |

@@ -175,14 +175,22 @@ def addCheck (src : String) (dst : Option String) (label : String) (kind : Check
 def limitation (what : String) : Failure :=
   .knownLimitation s!"{what} is not supported yet"
 
+/-- Why a run through a check marked by lambda lifting (`Core.spuriousModelsMarker`,
+    `Core.spuriousModelsField`) may not be one of the program: the check quantifies over a
+    function type, and a solver's model may hold only some of its functions. `strata verify`
+    reports such a check's counterexample as unknown. -/
+def spuriousModelsReason : String :=
+  "a model may hold only some of the functions of a function type (spurious models)"
+
 /-- Why an assumption labelled `l` over-approximates, if it is a marker of an abstraction phase
     (`Core.isAbstractionMarker`): the postcondition assumptions of a call replaced by the contract
-    of its callee, and the corresponding assumption of a call to a callee without
-    postconditions. -/
+    of its callee, the corresponding assumption of a call to a callee without postconditions,
+    and lambda lifting's marker of checks whose models may be spurious. -/
 def abstractionOf (l : String) : Option String :=
   if l.startsWith Core.CallElim.callElimAssumePrefix ||
       l.startsWith Core.CallElim.callElimHavocPrefix then
     some "a call is replaced by the contract of the callee"
+  else if l.startsWith Core.spuriousModelsLabel then some spuriousModelsReason
   else if Core.isAbstractionMarker l then some s!"over-approximation '{l}'"
   else none
 
@@ -197,15 +205,24 @@ def displayLabel (l : String) : String :=
     if l.startsWith pfx then some (l.drop pfx.length).toString else none
   (strip Core.CallElim.callElimAssertPrefix <|> strip cfgInvariantPrefix).getD l
 
+/-- A new cover location, which no edge reaches yet. -/
+def addCoverLocation (label : String) (range : Option SourceRange) : BuildM String := do
+  let id := s!"cover#{(← get).errors.size}"
+  modify fun s => { s with errors := s.errors.push { id, label, kind := .assert, range,
+                                                     cover := true } }
+  return id
+
 /-- The cover of `e` at `src`: an edge with `e` to a new cover location, and an edge with `true`
     to `dst`. A run that reaches the cover location covers it. -/
 def addCover (src dst : String) (label : String) (e : Expression.Expr)
     (range : Option SourceRange) : BuildM Unit := do
-  let id := s!"cover#{(← get).errors.size}"
-  modify fun s => { s with errors := s.errors.push { id, label, kind := .assert, range,
-                                                     cover := true } }
+  let id ← addCoverLocation label range
   addEdge src id (.assume (.holds e)) range
   addEdge src dst (.assume .tt)
+
+/-- The range of a cover `e` with metadata `md`. -/
+def coverRange (e : Expression.Expr) (md : MetaData Expression) : Option SourceRange :=
+  ((getFileRange md).map (·.range)).filter (!·.isNone) <|> exprRange? e
 
 /-- The edges of command `c` from `src` to `dst`. `kindOf` gives the kind of an assert by its
     label, and `rangeOfAssert` its range when its metadata has none. -/
@@ -223,9 +240,7 @@ def addCommand (kindOf : String → CheckKind)
     | .assert l e md =>
       let range := ((getFileRange md).map (·.range)).filter (!·.isNone) <|> rangeOfAssert l e
       addCheck src dst (displayLabel l) (kindOf l) e range
-    | .cover l e md =>
-      let range := ((getFileRange md).map (·.range)).filter (!·.isNone) <|> exprRange? e
-      addCover src dst (displayLabel l) e range
+    | .cover l e md => addCover src dst (displayLabel l) e (coverRange e md)
 
 /-- The edges of a chain of commands from `first`: the location after the `i`-th command is
     `pfx#i`. Returns the location after the last command. -/
@@ -287,6 +302,15 @@ partial def invariantLabels (ss : Statements) : List String :=
     | .loop _ _ is b _ => is.map (·.1) ++ invariantLabels b
     | _ => []
 
+/-- The covers in `ss`, with their metadata. -/
+partial def coversOf (ss : Statements) : List (String × Expression.Expr × MetaData Expression) :=
+  ss.flatMap fun
+    | .cmd (.cmd (.cover l e md)) => [(l, e, md)]
+    | .block _ b _ => coversOf b
+    | .ite _ t f _ => coversOf t ++ coversOf f
+    | .loop _ _ _ b _ => coversOf b
+    | _ => []
+
 /-- The expressions of a command. -/
 def commandExprs : Command → List Expression.Expr
   | .cmd c => c.readExprs
@@ -336,18 +360,28 @@ def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
   -- `genOpaqueTypeParams` replaces type parameters by declared types.
   unless p.header.typeArgs.isEmpty do
     throw (.internalError s!"the polymorphic procedure '{name}'")
-  let (cfg, invLabels) ← match p.body with
+  -- The lowering of a structured body leaves out statements no run reaches, such as those after
+  -- an `exit`. An unreachable `assert` holds, but an unreachable `cover` fails, so its cover
+  -- location is kept, without an edge into it (`deadCovers`).
+  let (cfg, invLabels, covers) ← match p.body with
     | .abstract => return none
-    | .cfg cfg _ => pure (cfg, [])
+    | .cfg cfg _ => pure (cfg, [], [])
     | .structured ss _ =>
       -- As the passive VC generator lowers a body: sibling declarations of one name, which may
       -- have different types, and duplicate block labels are renamed apart first, since the
       -- lowering flattens the scopes.
       let params := (p.header.inputs.toList ++ p.header.outputs.toList).map (·.1.name)
       match Core.PassiveVC.lowerStructured name params ss with
-      | .ok cfg => pure (cfg, invariantLabels ss)
+      | .ok cfg => pure (cfg, invariantLabels ss, coversOf ss)
       | .error msg => throw (.inputError msg)
   let cmds := cfg.blocks.flatMap (·.2.cmds)
+  -- The covers of the structured body that the lowering left out, one for each cover of a label
+  -- that occurs more often in the body than in the lowered body.
+  let deadCovers := (cmds.foldl (init := covers) fun cs c => match c with
+    | .cmd (.cover l _ _) => match cs.findIdx? (·.1 == l) with
+      | some i => cs.eraseIdx i
+      | none => cs
+    | _ => cs)
   -- Invariant asserts carry no source location; measure asserts carry a generated label and no
   -- source location. The kind comes from the label, the range from the expression.
   let measureRanges : List (String × SourceRange) := cmds.filterMap fun
@@ -406,18 +440,26 @@ def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
     addLoc exit
     for (l, c) in posts do
       addCheck exit none l .ensures c.expr (rangeOf c.md [c.expr])
+    for (l, e, md) in deadCovers do
+      let _ ← addCoverLocation (displayLabel l) (coverRange e md)
   let ((), s) ← build.run {}
   return some <| contract { name, vars, dropped, initial := start,
                             locations := s.locations.toList, errors := s.errors.toList,
                             edges := s.edges.toList }
 
-/-- The graph of a lemma: one edge from the start to an error location. -/
+/-- The graph of a lemma: one edge from the start to an error location. A lemma that lambda
+    lifting marks (`Core.spuriousModelsField`) has an edge `true` with `abstraction` before it. -/
 def lemmaGraph (l : Lemma) (md : MetaData Expression) : Except Failure Graph := do
   unless l.typeArgs.isEmpty do throw (.internalError s!"the polymorphic lemma '{l.name}'")
   let (vars, dropped) ← collectVars l.name (freeVarsOf [l.e])
   let ((), s) ← (do
       addLoc "start"
-      addCheck "start" none l.name .lemma l.e (rangeOf md [l.e]) : BuildM Unit).run {}
+      if (md.findElem Core.spuriousModelsField).isSome then
+        addLoc "start#0"
+        addEdge "start" "start#0" (.assume .tt) (rangeOf md [l.e]) (some spuriousModelsReason)
+        addCheck "start#0" none l.name .lemma l.e (rangeOf md [l.e])
+      else
+        addCheck "start" none l.name .lemma l.e (rangeOf md [l.e]) : BuildM Unit).run {}
   return { name := l.name, vars, dropped, initial := "start", locations := s.locations.toList,
            errors := s.errors.toList, edges := s.edges.toList }
 

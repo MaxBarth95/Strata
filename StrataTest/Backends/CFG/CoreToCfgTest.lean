@@ -1053,3 +1053,72 @@ cfg entry {
   done: { return; }
 };
 "
+
+/-! ## Checks whose models may be spurious
+
+Lambda lifting marks a check that quantifies over a function type, since a solver's model may
+hold only some of its functions, and `strata verify` reports its counterexamples as unknown. The
+export marks the run with `abstraction`: in a procedure the marker's edge, in a lemma an edge
+before the check. -/
+
+/--
+info: declarations: 0
+graph P: 0 axioms, variables []
+  $__s2u_l$_1 -> $__s2u_l$_1#1: a model may hold only some of the functions of a function type (spurious models)
+-/
+#guard_msgs in
+#eval run "SpuriousAssume.core.st" (summary := true) (approximations := true) "program Core;
+procedure P() {
+  assume [h]: forall f : int -> int :: exists n : int :: f(n) == 0;
+  assert [a]: false;
+};
+"
+
+/--
+info: declarations: 0
+graph l: 0 axioms, variables []
+  start -> start#0: a model may hold only some of the functions of a function type (spurious models)
+-/
+#guard_msgs in
+#eval run "SpuriousLemma.core.st" (summary := true) (approximations := true) "program Core;
+lemma [l]: forall f : int -> int :: f(0) == f(0);
+"
+
+/-! ## A cover no run reaches
+
+The lowering of a structured body leaves out what follows an `exit`. A cover there fails in
+`strata verify`, so its cover location is kept, with no edge into it. -/
+
+/--
+info: {
+  "format": "cfg-smt",
+  "version": 2,
+  "source": "DeadCover.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "P",
+      "variables": [
+        {"name": "x", "sort": "Int"},
+        {"name": "r", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "exit"},
+        {"id": "cover#0", "cover": {"label": "skc", "range": {"startLine": 3, "startColumn": 36, "endLine": 3, "endColumn": 54}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "exit", "assume": "true"}
+      ]
+    }
+  ]
+}
+-/
+#guard_msgs in
+#eval run "DeadCover.core.st" "program Core;
+procedure P(x : int, out r : int) {
+  b: { exit b; assert [sk]: false; cover [skc]: true; }
+};
+"
