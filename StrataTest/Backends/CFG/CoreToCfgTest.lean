@@ -1074,14 +1074,18 @@ procedure P() {
 };
 "
 
+-- A lemma's outermost universal binders do not mark it: `strata verify` states it over free
+-- variables in their place, which a model gives real functions.
 /--
 info: declarations: 0
-graph l: 0 axioms, variables []
+graph lead: 0 axioms, variables []
+graph inner: 0 axioms, variables []
   start -> start#0: a model may hold only some of the functions of a function type (spurious models)
 -/
 #guard_msgs in
 #eval run "SpuriousLemma.core.st" (summary := true) (approximations := true) "program Core;
-lemma [l]: forall f : int -> int :: f(0) == f(0);
+lemma [lead]: forall f : int -> int :: f(0) == f(0);
+lemma [inner]: exists n : int :: forall f : int -> int :: f(n) == f(n);
 "
 
 /-! ## A cover no run reaches

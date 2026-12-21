@@ -426,9 +426,15 @@ def markSpuriousModels (p : Program) : Program × Bool :=
     | _ => false
   -- A lemma is an obligation of its own, with no statement to mark: one that marks
   -- carries `Core.spuriousModelsField` in its metadata, which its obligation alone keeps.
+  -- Its outermost universal binders do not mark: its obligation states it over fresh free
+  -- variables in their place (`openForalls` in `ProgramEval`), and a free variable of function
+  -- type is existential in the query, so the model gives it a real function.
+  let rec underForalls : Expression.Expr → Expression.Expr
+    | .quant _ .all _ _ _ body => underForalls body
+    | e => e
   let markLemma (globally : Bool) (d : Decl) : Option Decl := match d with
     | .lemma l md =>
-      if globally || exprMarks l.e then
+      if globally || exprMarks (underForalls l.e) then
         some (.lemma l (md.pushElem Core.spuriousModelsField (.switch true)))
       else none
     | _ => none

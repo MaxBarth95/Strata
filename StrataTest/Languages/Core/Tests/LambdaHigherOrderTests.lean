@@ -1607,7 +1607,10 @@ plain ❓ unknown
 
 -- A lemma is an obligation of its own, so one quantifying over a function type
 -- carries the marker in its metadata, which its obligation alone keeps. A procedure next
--- to it keeps its counterexample, even one whose assertion has the lemma's label.
+-- to it keeps its counterexample, even one whose assertion has the lemma's label. The
+-- lemma's outermost universal binders do not mark (`allFns`): its obligation states it over
+-- free variables in their place, which the model gives real functions; a quantifier
+-- below them does (`someFns`).
 def spuriousLemmaPgm :=
 #strata
 program Core;
@@ -1615,6 +1618,7 @@ program Core;
 function c() : int;
 
 lemma [allFns]: forall g : int -> int :: g(0) == c() || g(0) != c();
+lemma [someFns]: exists n : int :: forall g : int -> int :: g(n) == c() || g(n) != c();
 
 procedure Unrelated(y : int)
 {
@@ -1623,7 +1627,7 @@ procedure Unrelated(y : int)
 };
 #end
 
-/-- info: [allFns] -/
+/-- info: [someFns] -/
 #guard_msgs in
 #eval show IO Unit from do
   let p' ← liftedProgram spuriousLemmaPgm
@@ -1638,6 +1642,7 @@ procedure Unrelated(y : int)
 -- named `allFns` keeps its counterexample.
 /--
 info: allFns ✅ pass
+someFns ✅ pass
 plain ❌ fail
 allFns ❌ fail
 -/
