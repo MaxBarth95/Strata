@@ -1050,6 +1050,137 @@ def cfgInvariantsToAsserts (p : Program) : Except Failure Program := do
     | d => pure d
   return { p with decls }
 
+/-! ## Range axioms of string results
+
+The string rewrite writes a string of another carrier as an SMT-LIB string and keeps a value
+within its encoding only where a binder introduces it, and `strata verify` reports a check that
+reads the result of a function with no body of such a type as unknown. Every result of such a
+function is a string of its carrier, so the export states that its encoding is in range, as an
+axiom of the function, and only the checks the rewrite flags for another reason are marked. -/
+
+/-- Where the export's own expressions come from. -/
+def synthLoc : ExprSourceLoc := ExprSourceLoc.synthesized "coreToCfg"
+
+/-- The functions of `p` with no body whose result is a string the rewrite encodes, with its
+    carrier. -/
+def stringResultFns (p : Program) : List (String × Strata.Str.Carrier) :=
+  p.decls.filterMap fun d => match d with
+    | .func f _ =>
+      match f.body, Core.StringsToSmt.carrierOfTy? f.output with
+      | none, some .smt | none, none | some _, _ => none
+      | none, some c => some (f.name.name, c)
+    | _ => none
+
+/-- `p` with each function of `fns` given the empty string as its body: a program in which the
+    results of those functions are encodings, for the string rewrite's flags only. -/
+def withEmptyResults (p : Program) (fns : List (String × Strata.Str.Carrier)) : Program :=
+  { p with decls := p.decls.map fun d => match d with
+    | .func f md => match fns.lookup f.name.name with
+      | some c => .func { f with body := some (.const synthLoc
+          (.strConst c (Strata.Str.StrOf.empty c))) } md
+      | none => d
+    | d => d }
+
+/-- `md` without the flag `stringsToSmt.unconstrained`. -/
+def unflag (md : MetaData Expression) : MetaData Expression :=
+  md.eraseAllElems (.label Core.StringsToSmt.unconstrainedFlag)
+
+/-- Whether each assert and cover of `cs` carries the flag, in order. -/
+def cmdFlags (cs : List Command) : List Bool :=
+  cs.filterMap fun
+    | .cmd (.assert _ _ md) | .cmd (.cover _ _ md) => some (Core.StringsToSmt.mdUnconstrained md)
+    | _ => none
+
+/-- Whether each assert and cover of `ss` carries the flag, in order. -/
+partial def stmtFlags (ss : Statements) : List Bool :=
+  ss.flatMap fun
+    | .cmd c => cmdFlags [c]
+    | .block _ b _ => stmtFlags b
+    | .ite _ t f _ => stmtFlags t ++ stmtFlags f
+    | .loop _ _ _ b _ => stmtFlags b
+    | _ => []
+
+/-- The next flag to keep; with none left, keep it. -/
+def nextFlag : StateM (List Bool) Bool :=
+  modifyGet fun | b :: bs => (b, bs) | [] => (true, [])
+
+def cmdUnflag (c : Command) : StateM (List Bool) Command :=
+  match c with
+  | .cmd (.assert l e md) => do
+    return .cmd (.assert l e (if ← nextFlag then md else unflag md))
+  | .cmd (.cover l e md) => do
+    return .cmd (.cover l e (if ← nextFlag then md else unflag md))
+  | c => pure c
+
+/-- `ss` with the flag removed from each assert and cover whose flag in the state is false. -/
+partial def stmtsUnflag (ss : Statements) : StateM (List Bool) Statements :=
+  ss.mapM fun s => match s with
+    | .cmd c => return .cmd (← cmdUnflag c)
+    | .block l b md => return .block l (← stmtsUnflag b) md
+    | .ite c t f md => do
+      let t ← stmtsUnflag t
+      return .ite c t (← stmtsUnflag f) md
+    | .loop g m is b md => return .loop g m is (← stmtsUnflag b) md
+    | s => pure s
+
+/-- `q` keeping the flag only on the checks that carry it in `q'`, the same procedure rewritten
+    with the results of the functions of `stringResultFns` in range. Where the two differ in
+    shape, `q` is kept as it is. -/
+def procUnflag (q q' : Procedure) : Procedure :=
+  let posts := q.spec.postconditions.map fun (l, c) =>
+    match q'.spec.postconditions.toList.lookup l with
+    | some c' => if Core.StringsToSmt.mdUnconstrained c'.md then (l, c) else (l, { c with md := unflag c.md })
+    | none => (l, c)
+  let body := match q.body, q'.body with
+    | .structured ss o, .structured ss' _ =>
+      let fs := stmtFlags ss'
+      if fs.length == (stmtFlags ss).length then .structured ((stmtsUnflag ss).run' fs) o
+      else q.body
+    | .cfg cfg o, .cfg cfg' _ =>
+      if cfg.blocks.map (·.1) != cfg'.blocks.map (·.1) then q.body
+      else
+        let blocks := (cfg.blocks.zip cfg'.blocks).map fun ((l, b), (_, b')) =>
+          let fs := cmdFlags b'.cmds
+          if fs.length == (cmdFlags b.cmds).length then (l, { b with cmds := (b.cmds.mapM cmdUnflag).run' fs })
+          else (l, b)
+        .cfg { cfg with blocks } o
+    | b, _ => b
+  { q with spec := { q.spec with postconditions := posts }, body }
+
+/-- `p` keeping the flag only where `p'`, the same program rewritten with the results of the
+    functions of `stringResultFns` in range, has it. -/
+def programUnflag (p p' : Program) : Program :=
+  if p.decls.length != p'.decls.length then p else
+  { p with decls := (p.decls.zip p'.decls).map fun (d, d') => match d, d' with
+    | .proc q md, .proc q' _ => .proc (procUnflag q q') md
+    | .lemma l md, .lemma _ md' =>
+      .lemma l (if Core.StringsToSmt.mdUnconstrained md' then md else unflag md)
+    | d, _ => d }
+
+/-- The axiom that every result of the rewritten function `f`, whose source result is a string
+    of carrier `c`, is an encoding: `∀ x̄. C(f(x̄))`, with `f(x̄)` as its trigger. -/
+def rangeAxiom (f : Function) (c : Strata.Str.Carrier) : Except String (Option Expression.Expr) := do
+  let m := synthLoc
+  let tys := f.inputs.map (·.2)
+  let n := tys.length
+  let fty := tys.foldr (fun t acc => LMonoTy.arrow t acc) f.output
+  let op : Expression.Expr := .op m f.name (some fty)
+  let call := (List.range n).foldl (fun acc i => .app m acc (.bvar m (n - 1 - i))) op
+  let some cst ← Core.StringsToSmt.constraint? m c call | return none
+  return some <| (tys.zipIdx.reverse).foldl (init := cst) fun body (t, i) =>
+    .quant m .all s!"x{i}" (some t) (if i + 1 == n then call else LExpr.noTrigger m) body
+
+/-- `p`, rewritten, with the range axiom of each function of `fns` (`rangeAxiom`). A function
+    whose axiom cannot be built is left as it is. -/
+def withRangeAxioms (p : Program) (fns : List (String × Strata.Str.Carrier)) : Program :=
+  { p with decls := p.decls.map fun d => match d with
+    | .func f md => match fns.lookup f.name.name, f.body with
+      | some c, none => match rangeAxiom f c with
+        | .ok (some ax) => .func { f with axioms := f.axioms ++ [ax] } md
+        | _ => d
+      | _, _ => d
+    | d => d }
+
 /-- The `cfg-smt` document of the Core program `pgm`, read from `source` with input context
     `ictx`. With `heapApi`, the program may use the heap API, which is elaborated to ordinary
     Core as for `strata verify --heap-api on`. -/
@@ -1080,9 +1211,20 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
   let (program, state) ← match lifted with
     | .ok r => pure r
     | .error e => return .error (errorOf e)
-  let (program, state) ← match ← (Core.runTransforms program stringPhases state).toBaseIO with
+  let beforeStrings := program
+  let (program, state') ← match ← (Core.runTransforms program stringPhases state).toBaseIO with
     | .ok r => pure r
     | .error e => return .error (errorOf e)
+  -- The results of functions with no body of an encoded string type are in range: their axioms
+  -- say so, and their checks keep the rewrite's flag only if they have it with those results in
+  -- range (rewritten again for the flags only).
+  let strFns := stringResultFns beforeStrings
+  let program ← if strFns.isEmpty then pure program else do
+    match ← (Core.runTransforms (withEmptyResults beforeStrings strFns) stringPhases
+        state).toBaseIO with
+    | .ok (p', _) => pure (withRangeAxioms (programUnflag program p') strFns)
+    | .error _ => pure program
+  let state := state'
   let (program, state) ←
     match ← (Core.runTransforms program [Strata.Core.passSeparateVarNames] state).toBaseIO with
     | .ok r => pure r

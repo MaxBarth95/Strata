@@ -1180,21 +1180,24 @@ lemma [lc]: int.gt(1, 2);
 
 /-! ## Strings without range constraints
 
-The string rewrite keeps a `cpString` value within its encoding only where the value is
-introduced by a binder. The result of an uninterpreted function gets no such constraint, so the
-rewrite flags each check whose query holds one, and `strata verify` reports its counterexamples
-as unknown. The export marks the edge into such a check (`spurious`), and only that one. -/
+The string rewrite keeps a `cpString` value within its encoding only where a binder introduces
+it, and flags each check whose query holds a value no constraint reaches: `strata verify` reports
+its counterexamples as unknown. The result of a function with no body is a string of its type, so
+the export gives such a function the axiom that its results are encodings, and `spurious` holds.
+A term with no exact translation (`cpstr.to_int`, read through `StringsToSmt.Abs.0`) has no such
+axiom, so the edge into a check reading one is marked (`abs`). -/
 
 /--
-info: declarations: 1
-graph S: 0 axioms, variables [s : String]
-  $__s2u_l$_1#1 -> error#0: a string value may lie outside the encoding of its type (strings without range constraints)
+info: declarations: 2
+graph S: 1 axioms, variables [s : String, n : Int]
+  $__s2u_l$_1#3 -> error#2: a string value may lie outside the encoding of its type (strings without range constraints)
 -/
 #guard_msgs in
 #eval run "UnconstrainedString.core.st" (summary := true) (approximations := true) "program Core;
 function g(n : int) : cpString;
-procedure S(s : cpString) {
+procedure S(s : cpString, n : int) {
   assert [spurious]: cpstr.len(g(0)) == 0 ==> g(0) == cp\"\";
   assert [bound]: cpstr.len(s) == 0 ==> s == cp\"\";
+  assert [abs]: int.le(n, cpstr.to_int(s));
 };
 "
