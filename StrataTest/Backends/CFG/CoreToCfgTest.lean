@@ -1201,3 +1201,29 @@ procedure S(s : cpString, n : int) {
   assert [abs]: int.le(n, cpstr.to_int(s));
 };
 "
+
+-- The lowering builds the checks of a loop's invariants and measure after the string rewrite,
+-- which flags them through an assertion it adds to the loop body first (`withLoopProbes`). In
+-- `L` the invariant reads a term with no exact translation, so its check is marked; in `M` it
+-- does not.
+/--
+info: declarations: 1
+graph L: 0 axioms, variables [s : String, n : Int, i : Int]
+  $__s2u_loop_entry$_1 -> error#0: a string value may lie outside the encoding of its type (strings without range constraints)
+graph M: 0 axioms, variables [s : String, i : Int]
+-/
+#guard_msgs in
+#eval run "LoopString.core.st" (summary := true) (approximations := true) "program Core;
+procedure L(s : cpString, n : int) {
+  var i : int := 0;
+  while (int.lt(i, 3))
+    invariant [inv]: int.le(n, cpstr.to_int(s)) || int.ge(i, 0)
+  { i := int.add(i, 1); }
+};
+procedure M(s : cpString) {
+  var i : int := 0;
+  while (int.lt(i, 3))
+    invariant [plain]: int.ge(i, 0)
+  { i := int.add(i, 1); }
+};
+"

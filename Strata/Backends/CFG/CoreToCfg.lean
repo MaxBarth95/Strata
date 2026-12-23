@@ -369,8 +369,27 @@ def measureDecreasePrefix : String := "measure_decrease_"
 partial def freshName (labels : List String) (base : String) : String :=
   if labels.contains base then freshName labels (base ++ "'") else base
 
+/-- `cfg`, the lowering of a structured body, with the flag `stringsToSmt.unconstrained` on the
+    checks of its loops' invariants (labelled `invs`, or generated) and measures. The lowering
+    builds them after the string rewrite, which cannot flag them; `loopProbes` finds whether it
+    would. -/
+def markLoopChecks (invs : List String) (cfg : CFG String (DetBlock String Command Expression)) :
+    CFG String (DetBlock String Command Expression) :=
+  let isLoopCheck (l : String) : Bool :=
+    invs.contains l || l.startsWith Imperative.StructuredToUnstructured.invariantPrefix ||
+      l.startsWith measureLbPrefix || l.startsWith measureDecreasePrefix
+  { cfg with blocks := cfg.blocks.map fun (l, b) => (l, { b with cmds := b.cmds.map fun c =>
+      match c with
+      | .cmd (.assert al e md) =>
+        if isLoopCheck al then
+          .cmd (.assert al e (md.push { fld := .label Core.StringsToSmt.unconstrainedFlag,
+                                        value := .switch true }))
+        else c
+      | c => c }) }
+
 /-- The graph of procedure `p`, or `none` when it has no body. -/
-def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
+def procedureGraph (p : Procedure) (loopsUnconstrained : Bool := false) :
+    Except Failure (Option Graph) := do
   let name := p.header.name.name
   -- `genOpaqueTypeParams` replaces type parameters by declared types.
   unless p.header.typeArgs.isEmpty do
@@ -387,7 +406,9 @@ def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
       -- lowering flattens the scopes.
       let params := (p.header.inputs.toList ++ p.header.outputs.toList).map (·.1.name)
       match Core.PassiveVC.lowerStructured name params ss with
-      | .ok cfg => pure (cfg, invariantLabels ss, coversOf ss)
+      | .ok cfg =>
+        let invs := invariantLabels ss
+        pure (if loopsUnconstrained then markLoopChecks invs cfg else cfg, invs, coversOf ss)
       | .error msg => throw (.inputError msg)
   let cmds := cfg.blocks.flatMap (·.2.cmds)
   -- The covers of the structured body that the lowering left out, one for each cover of a label
@@ -482,13 +503,15 @@ def lemmaGraph (l : Lemma) (md : MetaData Expression) : Except Failure Graph := 
 /-- The graphs of a type-checked program, in the order of its declarations, and its axioms and
     `distinct` declarations, each with the position of its declaration. Types and functions
     are read from the program by `programEnv`. -/
-def programGraphs (p : Program) : Except Failure (List Graph × List (Nat × Fact)) := do
+def programGraphs (p : Program) (loopsUnconstrained : List String := []) :
+    Except Failure (List Graph × List (Nat × Fact)) := do
   let mut gs := #[]
   let mut facts := #[]
   for (d, i) in p.decls.zipIdx do
     match d with
     | .proc proc _ =>
-      if let some g ← procedureGraph proc then gs := gs.push { g with declIndex := i }
+      if let some g ← procedureGraph proc (loopsUnconstrained.contains proc.header.name.name) then
+        gs := gs.push { g with declIndex := i }
     | .lemma l md => gs := gs.push { (← lemmaGraph l md) with declIndex := i }
     | .ax a _ => facts := facts.push (i, .axiom a.e)
     | .distinct _ es _ => facts := facts.push (i, .distinct es)
@@ -1157,6 +1180,61 @@ def programUnflag (p p' : Program) : Program :=
       .lemma l (if Core.StringsToSmt.mdUnconstrained md' then md else unflag md)
     | d, _ => d }
 
+/-- The label of the assertions `withLoopProbes` adds. -/
+def loopProbeLabel : String := "$__coreToCfgLoopProbe"
+
+/-- `ss` with an `assert true` (`loopProbeLabel`) at the start of the body of each loop with an
+    invariant or a measure. The string rewrite flags it when anything of the loop, its invariants
+    and measure included, or the path into it reaches a value no range constraint does: as it
+    would flag those checks, which the lowering builds only after it. -/
+partial def withLoopProbes (ss : Statements) : Statements :=
+  ss.map fun s => match s with
+    | .block l b md => .block l (withLoopProbes b) md
+    | .ite c t f md => .ite c (withLoopProbes t) (withLoopProbes f) md
+    | .loop g m is b md =>
+      let b := withLoopProbes b
+      if is.isEmpty && m.isNone then .loop g m is b md
+      else .loop g m is (.cmd (.cmd (.assert loopProbeLabel (.const synthLoc (.boolConst true)) md))
+        :: b) md
+    | s => s
+
+/-- `ss` without the assertions `withLoopProbes` added, and whether one of them is flagged. -/
+partial def takeLoopProbes (ss : Statements) : Statements × Bool :=
+  ss.foldr (init := ([], false)) fun s (rest, flagged) => match s with
+    | .cmd (.cmd (.assert l _ md)) =>
+      if l == loopProbeLabel then (rest, flagged || Core.StringsToSmt.mdUnconstrained md)
+      else (s :: rest, flagged)
+    | .block l b md => let (b, f) := takeLoopProbes b; (.block l b md :: rest, flagged || f)
+    | .ite c t e md =>
+      let (t, f1) := takeLoopProbes t
+      let (e, f2) := takeLoopProbes e
+      (.ite c t e md :: rest, flagged || f1 || f2)
+    | .loop g m is b md => let (b, f) := takeLoopProbes b; (.loop g m is b md :: rest, flagged || f)
+    | s => (s :: rest, flagged)
+
+/-- `p` with `withLoopProbes` applied to each structured body. -/
+def programWithLoopProbes (p : Program) : Program :=
+  { p with decls := p.decls.map fun d => match d with
+    | .proc q md => match q.body with
+      | .structured ss o => .proc { q with body := .structured (withLoopProbes ss) o } md
+      | _ => d
+    | d => d }
+
+/-- `p` without the assertions `withLoopProbes` added, and the procedures where one is flagged. -/
+def programTakeLoopProbes (p : Program) : Program × List String := Id.run do
+  let mut flagged := []
+  let mut decls := #[]
+  for d in p.decls do
+    match d with
+    | .proc q md => match q.body with
+      | .structured ss o =>
+        let (ss, f) := takeLoopProbes ss
+        if f then flagged := flagged ++ [q.header.name.name]
+        decls := decls.push (.proc { q with body := .structured ss o } md)
+      | _ => decls := decls.push d
+    | d => decls := decls.push d
+  return ({ p with decls := decls.toList }, flagged)
+
 /-- The axiom that every result of the rewritten function `f`, whose source result is a string
     of carrier `c`, is an encoding: `∀ x̄. C(f(x̄))`, with `f(x̄)` as its trigger. -/
 def rangeAxiom (f : Function) (c : Strata.Str.Carrier) : Except String (Option Expression.Expr) := do
@@ -1211,8 +1289,8 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
   let (program, state) ← match lifted with
     | .ok r => pure r
     | .error e => return .error (errorOf e)
-  let beforeStrings := program
-  let (program, state') ← match ← (Core.runTransforms program stringPhases state).toBaseIO with
+  let beforeStrings := programWithLoopProbes program
+  let (program, state') ← match ← (Core.runTransforms beforeStrings stringPhases state).toBaseIO with
     | .ok r => pure r
     | .error e => return .error (errorOf e)
   -- The results of functions with no body of an encoded string type are in range: their axioms
@@ -1225,6 +1303,7 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
     | .ok (p', _) => pure (withRangeAxioms (programUnflag program p') strFns)
     | .error _ => pure program
   let state := state'
+  let (program, loopsUnconstrained) := programTakeLoopProbes program
   let (program, state) ←
     match ← (Core.runTransforms program [Strata.Core.passSeparateVarNames] state).toBaseIO with
     | .ok r => pure r
@@ -1232,7 +1311,7 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
   let E ← match programEnv state.factory program with
     | .ok E => pure E
     | .error e => return .error e
-  match programGraphs program with
+  match programGraphs program loopsUnconstrained with
   | .error e => return .error e
   | .ok (gs, facts) => render ictx.fileMap source E program gs facts
 
