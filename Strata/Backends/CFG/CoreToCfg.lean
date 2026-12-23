@@ -166,10 +166,11 @@ def addEdge (src dst : String) (action : Action) (range : Option SourceRange := 
 /-- The check of `e` at `src`: an edge with `(not e)` to a new error location, and, when `dst`
     is given, an edge with `true` to `dst`. -/
 def addCheck (src : String) (dst : Option String) (label : String) (kind : CheckKind)
-    (e : Expression.Expr) (range : Option SourceRange) : BuildM Unit := do
+    (e : Expression.Expr) (range : Option SourceRange) (abstraction : Option String := none) :
+    BuildM Unit := do
   let id := s!"error#{(← get).errors.size}"
   modify fun s => { s with errors := s.errors.push { id, label, kind, range } }
-  addEdge src id (.assume (.fails e)) range
+  addEdge src id (.assume (.fails e)) range abstraction
   if let some dst := dst then addEdge src dst (.assume .tt)
 
 def limitation (what : String) : Failure :=
@@ -181,6 +182,19 @@ def limitation (what : String) : Failure :=
     reports such a check's counterexample as unknown. -/
 def spuriousModelsReason : String :=
   "a model may hold only some of the functions of a function type (spurious models)"
+
+/-- Why a run to a check that the string rewrite flags (`Core.StringsToSmt.unconstrainedFlag`)
+    may not be one of the program: its query holds a value of a string type that no range
+    constraint keeps within the encoding of its type, such as the result of an uninterpreted
+    function or a term with no exact translation. `strata verify` reports such a check's
+    counterexample as unknown. -/
+def unconstrainedStringsReason : String :=
+  "a string value may lie outside the encoding of its type (strings without range constraints)"
+
+/-- The `abstraction` of the edge into a check with metadata `md`: set if the string rewrite
+    flags the check (`unconstrainedStringsReason`). -/
+def checkAbstraction (md : MetaData Expression) : Option String :=
+  if Core.StringsToSmt.mdUnconstrained md then some unconstrainedStringsReason else none
 
 /-- Why an assumption labelled `l` over-approximates, if it is a marker of an abstraction phase
     (`Core.isAbstractionMarker`): the postcondition assumptions of a call replaced by the contract
@@ -215,9 +229,9 @@ def addCoverLocation (label : String) (range : Option SourceRange) : BuildM Stri
 /-- The cover of `e` at `src`: an edge with `e` to a new cover location, and an edge with `true`
     to `dst`. A run that reaches the cover location covers it. -/
 def addCover (src dst : String) (label : String) (e : Expression.Expr)
-    (range : Option SourceRange) : BuildM Unit := do
+    (range : Option SourceRange) (abstraction : Option String := none) : BuildM Unit := do
   let id ← addCoverLocation label range
-  addEdge src id (.assume (.holds e)) range
+  addEdge src id (.assume (.holds e)) range abstraction
   addEdge src dst (.assume .tt)
 
 /-- The range of a cover `e` with metadata `md`. -/
@@ -239,8 +253,9 @@ def addCommand (kindOf : String → CheckKind)
     | .assume l e md => addEdge src dst (.assume (.holds e)) (rangeOf md [e]) (abstractionOf l)
     | .assert l e md =>
       let range := ((getFileRange md).map (·.range)).filter (!·.isNone) <|> rangeOfAssert l e
-      addCheck src dst (displayLabel l) (kindOf l) e range
-    | .cover l e md => addCover src dst (displayLabel l) e (coverRange e md)
+      addCheck src dst (displayLabel l) (kindOf l) e range (checkAbstraction md)
+    | .cover l e md =>
+      addCover src dst (displayLabel l) e (coverRange e md) (checkAbstraction md)
 
 /-- The edges of a chain of commands from `first`: the location after the `i`-th command is
     `pfx#i`. Returns the location after the last command. -/
@@ -439,7 +454,7 @@ def procedureGraph (p : Procedure) : Except Failure (Option Graph) := do
       addTransfer exit last b.transfer
     addLoc exit
     for (l, c) in posts do
-      addCheck exit none l .ensures c.expr (rangeOf c.md [c.expr])
+      addCheck exit none l .ensures c.expr (rangeOf c.md [c.expr]) (checkAbstraction c.md)
     for (l, e, md) in deadCovers do
       let _ ← addCoverLocation (displayLabel l) (coverRange e md)
   let ((), s) ← build.run {}
@@ -457,9 +472,10 @@ def lemmaGraph (l : Lemma) (md : MetaData Expression) : Except Failure Graph := 
       if (md.findElem Core.spuriousModelsField).isSome then
         addLoc "start#0"
         addEdge "start" "start#0" (.assume .tt) (rangeOf md [l.e]) (some spuriousModelsReason)
-        addCheck "start#0" none l.name .lemma l.e (rangeOf md [l.e])
+        addCheck "start#0" none l.name .lemma l.e (rangeOf md [l.e]) (checkAbstraction md)
       else
-        addCheck "start" none l.name .lemma l.e (rangeOf md [l.e]) : BuildM Unit).run {}
+        addCheck "start" none l.name .lemma l.e (rangeOf md [l.e]) (checkAbstraction md) :
+          BuildM Unit).run {}
   return { name := l.name, vars, dropped, initial := "start", locations := s.locations.toList,
            errors := s.errors.toList, edges := s.edges.toList }
 
