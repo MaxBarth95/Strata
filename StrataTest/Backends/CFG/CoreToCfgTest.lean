@@ -719,6 +719,7 @@ info: {
     "(declare-sort T 0)",
     "(declare-datatype IntList ( (Nil) (Cons (IntList..hd Int) (IntList..tl IntList))))",
     "(declare-fun IntList..adtRank (IntList) Int)",
+    "(declare-const |$__def#len| Bool)",
     "(declare-fun len (IntList) Int)"
   ],
   "graphs": [
@@ -726,8 +727,8 @@ info: {
       "name": "len_terminates_0",
       "variables": [],
       "axioms": [
-        "(= (len (as Nil IntList)) 0)",
-        "(forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1)))))"
+        "(=> |$__def#len| (= (len (as Nil IntList)) 0))",
+        "(=> |$__def#len| (forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1))))))"
       ],
       "initial": "start",
       "locations": [
@@ -742,8 +743,8 @@ info: {
       "name": "len_body_calls_IntList..tl_0",
       "variables": [],
       "axioms": [
-        "(= (len (as Nil IntList)) 0)",
-        "(forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1)))))"
+        "(=> |$__def#len| (= (len (as Nil IntList)) 0))",
+        "(=> |$__def#len| (forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1))))))"
       ],
       "initial": "start",
       "locations": [
@@ -761,8 +762,8 @@ info: {
         {"name": "r", "sort": "Int"}
       ],
       "axioms": [
-        "(= (len (as Nil IntList)) 0)",
-        "(forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1)))))"
+        "(=> |$__def#len| (= (len (as Nil IntList)) 0))",
+        "(=> |$__def#len| (forall (($__bv0 Int) ($__bv1 IntList)) (! (= (len ((as Cons IntList) $__bv0 $__bv1)) (+ 1 (len $__bv1))) :pattern ((len ((as Cons IntList) $__bv0 $__bv1))))))"
       ],
       "initial": "start",
       "locations": [
@@ -774,7 +775,7 @@ info: {
       "edges": [
         {"from": "start", "to": "$__s2u_l$_1", "assume": "true"},
         {"from": "$__s2u_l$_1", "to": "exit", "assign": {"variable": "r", "term": "(len ((as Cons IntList) 1 ((as Cons IntList) 2 (as Nil IntList))))"}, "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 37}},
-        {"from": "exit", "to": "error#0", "assume": "(not (= r 2))", "range": {"startLine": 7, "startColumn": 8, "endLine": 7, "endColumn": 30}}
+        {"from": "exit", "to": "error#0", "assume": "(not (=> |$__def#len| (= r 2)))", "range": {"startLine": 7, "startColumn": 8, "endLine": 7, "endColumn": 30}}
       ]
     }
   ]
@@ -1124,6 +1125,296 @@ info: {
 #eval run "DeadCover.core.st" "program Core;
 procedure P(x : int, out r : int) {
   b: { exit b; assert [sk]: false; cover [skc]: true; }
+};
+"
+
+/-! ## Which definitions a check assumes
+
+The equations of a recursive function that does not terminate can contradict each other. As in
+`strata verify`, they must not prove the function's own termination lemma, nor a check that does
+not depend on the function. Each function's equations hold only under a guard, a Boolean constant
+that the edges depending on the function assume. -/
+
+/-- Export the Core program `text` and print, for each graph, its axioms up to the equations' text
+    and the formulas of its edges to error locations with the guards they assume. -/
+private meta def runGuards (text : String) : IO Unit := do
+  let name := "Guards.core.st"
+  let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
+  let ictx := Lean.Parser.mkInputContext text name
+  match ← StrataDDM.readStrataText fm name text.toUTF8 with
+  | .dialect _ => throw (IO.userError "not a program")
+  | .program pgm =>
+    let .ok json ← CoreToCfg.exportProgram pgm ictx name | throw (IO.userError "not exported")
+    let .ok j := Lean.Json.parse json | throw (IO.userError "not JSON")
+    let arr (j : Lean.Json) (k : String) := (j.getObjValD k).getArr?.toOption.getD #[]
+    let str (j : Lean.Json) (k : String) := (j.getObjValD k).getStr?.toOption.getD "?"
+    -- The functions whose guards occur in `t`.
+    let guards (t : String) : List String :=
+      ((t.splitOn "|$__def#").drop 1).map fun u => (u.splitOn "|").headD "?"
+    for g in arr j "graphs" do
+      let axioms := (arr g "axioms").toList.map fun a => a.getStr?.toOption.getD "?"
+      let (eqs, facts) := axioms.partition (·.startsWith "(=> |$__def#")
+      IO.println s!"{str g "name"}: equations of {(eqs.flatMap guards).eraseDups}, facts {facts}"
+      for l in arr g "locations" do
+        if let .ok e := l.getObjVal? "error" then
+          for d in arr g "edges" do
+            if str d "to" == str l "id" then
+              IO.println s!"  {str e "label"}: {guards (str d "assume")}"
+      -- The other edges with a guard.
+      for d in arr g "edges" do
+        unless (str d "to").startsWith "error#" || (guards (str d "assume")).isEmpty do
+          IO.println s!"  {str d "from"} -> {str d "to"}: {guards (str d "assume")}"
+
+-- `g` does not terminate. Only `late` depends on it.
+/--
+info: early: equations of [g], facts []
+  early: []
+g_terminates_0: equations of [g], facts []
+  g_terminates_0: []
+late: equations of [g], facts []
+  late: [g]
+-/
+#guard_msgs in
+#eval runGuards "program Core;
+const c : int;
+lemma [early]: int.lt(c, c);
+datatype Nat0 { Z(), S(p: Nat0) };
+rec function g(@[cases] n : Nat0) : int
+{
+  int.add(g(n), 1)
+};
+lemma [late]: g(Z()) == int.add(g(Z()), 1);
+"
+
+/--
+info: bad2_terminates_0: equations of [bad2], facts []
+  bad2_terminates_0: []
+P: equations of [bad2], facts []
+  vac2: [bad2]
+Unrelated: equations of [bad2], facts []
+  unrelated: []
+-/
+#guard_msgs in
+#eval runGuards "program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function bad2 (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(bad2(n), 1)
+};
+procedure P(m : MyNat)
+{
+  assert [vac2]: int.lt(bad2(m), bad2(m));
+};
+procedure Unrelated(z : int)
+{
+  assert [unrelated]: int.lt(z, z);
+};
+"
+
+/--
+info: g_terminates_0: equations of [g], facts []
+  g_terminates_0: []
+P: equations of [g], facts []
+  bogus: [g]
+-/
+#guard_msgs in
+#eval runGuards "program Core;
+datatype Tree { Leaf(v: int), Node(l: Tree) };
+rec function g (@[cases] t : Tree, k : int) : bool
+{
+  !(forall y : int :: if y == int.add(k, 1) then g(t, k) else true)
+};
+procedure P()
+{
+  assert [bogus]: g(Leaf(1), 0) && !(g(Leaf(1), 0));
+};
+"
+
+-- Mutual recursion that does not terminate: no termination lemma assumes the equations of either
+-- function. The equations of `a` do not apply `b`, as they are folded, so `onA` needs no others.
+/--
+info: a_terminates_0: equations of [a], facts []
+  a_terminates_0: []
+b_terminates_0: equations of [a], facts []
+  b_terminates_0: []
+onA: equations of [a], facts []
+  onA: [a]
+other: equations of [a], facts []
+  other: []
+-/
+#guard_msgs in
+#eval runGuards "program Core;
+datatype N { Z(), S(p: N) };
+rec function a(@[cases] n : N) : int { int.add(b(n), 1) }
+function b(@[cases] n : N) : int { int.add(a(n), 1) };
+lemma [onA]: a(Z()) == 0;
+lemma [other]: 0 == 1;
+"
+
+-- Mutual recursion where the equations of each function apply the other: a check on one assumes
+-- the equations of both.
+/--
+info: even_terminates_0: equations of [odd, even], facts []
+  even_terminates_0: []
+odd_terminates_0: equations of [odd, even], facts []
+  odd_terminates_0: []
+even_body_calls_N..p_0: equations of [odd, even], facts []
+  even_body_calls_N..p_0: []
+odd_body_calls_N..p_0: equations of [odd, even], facts []
+  odd_body_calls_N..p_0: []
+onEven: equations of [odd, even], facts []
+  onEven: [even, odd]
+other: equations of [odd, even], facts []
+  other: []
+-/
+#guard_msgs in
+#eval runGuards "program Core;
+datatype N { Z(), S(p: N) };
+rec function even(@[cases] n : N) : bool { if N..isZ(n) then true else odd(N..p(n)) }
+function odd(@[cases] n : N) : bool { if N..isZ(n) then false else even(N..p(n)) };
+lemma [onEven]: forall n : N :: even(S(S(n))) == even(n);
+lemma [other]: 0 == 1;
+"
+
+-- Through a function that is not recursive (`twice`); a termination lemma that uses an earlier
+-- recursive function (`h` with the measure `size`); a fact that uses one: it holds in `after`, with the
+-- equations, but not in `before`.
+/--
+info: size_terminates_0: equations of [size], facts []
+  size_terminates_0: []
+size_body_calls_N..p_0: equations of [size], facts []
+  size_body_calls_N..p_0: []
+h_terminates_0: equations of [size], facts []
+  h_terminates_0: [size]
+h_terminates_1: equations of [size], facts []
+  h_terminates_1: [size]
+h_body_calls_N..p_0: equations of [size], facts []
+  h_body_calls_N..p_0: []
+viaTwice: equations of [size], facts []
+  viaTwice: [size]
+before: equations of [size], facts []
+  before: []
+after: equations of [size], facts [(= (size c) 3), |$__def#size|]
+  after: []
+-/
+#guard_msgs in
+#eval runGuards "program Core;
+datatype N { Z(), S(p: N) };
+rec function size(@[cases] n : N) : int
+{ if N..isZ(n) then 0 else int.add(1, size(N..p(n))) };
+function twice(n : N) : int { int.mul(2, size(n)) }
+rec function h(@[cases] n : N, k : int) : int
+  decreases size(n)
+{ if N..isZ(n) then k else h(N..p(n), k) };
+lemma [viaTwice]: forall n : N :: int.le(0, twice(n));
+const c : N;
+lemma [before]: 0 == 1;
+axiom [sizeC]: size(c) == 3;
+lemma [after]: 0 == 1;
+"
+
+-- `count` has no equations and is unfolded where its argument is a value, which leaves an application
+-- of `size`: the check needs the equations of `size`.
+/--
+info: size_terminates_0: equations of [size], facts []
+  size_terminates_0: []
+size_body_calls_N..p_0: equations of [size], facts []
+  size_body_calls_N..p_0: []
+count_terminates_0: equations of [size], facts []
+  count_terminates_0: []
+count_terminates_1: equations of [size], facts []
+  count_terminates_1: []
+P: equations of [size], facts []
+  unfolded: [size]
+  onlyCount: [size]
+-/
+#guard_msgs in
+#eval runGuards "program Core;
+datatype N { Z(), S(p: N) };
+rec function size(@[cases] n : N) : int
+{ if N..isZ(n) then 0 else int.add(1, size(N..p(n))) };
+rec function count(i : int, n : N) : int
+  decreases i
+{ if int.le(i, 0) then size(n) else count(int.sub(i, 1), n) };
+procedure P(m : N)
+{
+  assert [unfolded]: count(2, m) == size(m);
+  assert [onlyCount]: int.le(0, count(2, m));
+};
+"
+
+-- In one procedure: a check assumes the equations of `g` from the first assumption or check on its
+-- path that depends on `g`. An assignment assumes nothing; a check that reads the variable does,
+-- also through another variable, until the variable is overwritten.
+/--
+info: g_terminates_0: equations of [g], facts []
+  g_terminates_0: []
+Checks: equations of [g], facts []
+  unrelated: []
+  direct: [g]
+  unrelatedAfter: []
+Assigns: equations of [g], facts []
+  notRead: []
+  read: [g]
+  readThroughY: [g]
+  overwritten: []
+  havocked: []
+Assumes: equations of [g], facts []
+  afterAssume: []
+  $__s2u_l$_1 -> $__s2u_l$_1#1: [g]
+Branch: equations of [g], facts []
+  other: []
+  joined: [g]
+Loop: equations of [g], facts []
+  inv: [g]
+  counter: []
+-/
+#guard_msgs in
+#eval runGuards "program Core;
+datatype N { Z(), S(p: N) };
+rec function g(@[cases] n : N) : int { int.add(g(n), 1) };
+procedure Checks(m : N, z : int)
+{
+  assert [unrelated]: int.lt(z, z);
+  assert [direct]: g(m) == 0;
+  assert [unrelatedAfter]: int.lt(z, z);
+};
+procedure Assigns(m : N, z : int)
+{
+  var x : int := g(m);
+  var y : int := x;
+  assert [notRead]: int.lt(z, z);
+  assert [read]: x == 0;
+  assert [readThroughY]: y == 0;
+  x := 1;
+  assert [overwritten]: x == 0;
+  havoc y;
+  assert [havocked]: y == 0;
+};
+procedure Assumes(m : N, z : int)
+{
+  assume [g0]: g(m) == 0;
+  assert [afterAssume]: int.lt(z, z);
+};
+procedure Branch(m : N, z : int)
+{
+  var x : int := 0;
+  if (int.lt(z, 0)) { x := g(m); } else { assert [other]: x == 0; }
+  assert [joined]: x == 0;
+};
+procedure Loop(m : N, z : int)
+{
+  var x : int := 0;
+  var y : int := 0;
+  var i : int := 0;
+  while (int.lt(i, z))
+    invariant [inv]: int.le(0, y)
+  {
+    y := x;
+    x := g(m);
+    i := int.add(i, 1);
+  }
+  assert [counter]: int.lt(i, i);
 };
 "
 

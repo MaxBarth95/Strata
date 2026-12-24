@@ -518,6 +518,197 @@ def programGraphs (p : Program) (loopsUnconstrained : List String := []) :
     | .type .. | .func .. | .recFuncBlock .. => pure ()
   return (gs.toList, facts.toList)
 
+/-! ## Which definitions a check assumes
+
+The equations of a recursive function are consistent only if it terminates, which its termination
+lemmas check. `strata verify` puts in the query of a check only the definitions of the functions
+that the check and its path condition reach, and a termination lemma does not mention the functions
+whose termination it states (`Lemma.forallAbstractingCalls`), so a function that does not terminate
+proves neither its own lemma nor a check that has nothing to do with it.
+
+The axioms of a graph hold for all its checks, so the export makes the equations of each recursive
+function `f` conditional on a Boolean constant, the guard of `f`: `guard_f => equation`. An edge
+that assumes or checks a formula that depends on `f` assumes the guard too. For a check on whose
+path no edge does, the guard can be false, and the equations say nothing. An assignment assumes no
+guard, as `strata verify` leaves out a definition that nothing reads: what the assigned variable
+depends on counts where the variable is read. The guard is a constant and not a variable of the
+graph, so assumed there it gives the equations for the assignment too. -/
+
+/-- The names of the functions `e` applies. -/
+partial def opsOf (e : Expression.Expr) : List String :=
+  match e with
+  | .op _ n _ => [n.name]
+  | .abs _ _ _ b => opsOf b
+  | .quant _ _ _ _ tr b => opsOf tr ++ opsOf b
+  | .app _ f a => opsOf f ++ opsOf a
+  | .ite _ c t f => opsOf c ++ opsOf t ++ opsOf f
+  | .eq _ a b => opsOf a ++ opsOf b
+  | _ => []
+
+/-- Where the export's own expressions come from. -/
+def synthLoc : ExprSourceLoc := ExprSourceLoc.synthesized "coreToCfg"
+
+/-- Prefix of the names of the guards. -/
+def guardPrefix : String := "$__def" ++ Core.NameMangling.monoDelim
+
+/-- The guards of a program. Sets of guards are bit masks: bit `i` is the `i`-th of `guards`. -/
+structure DefGuards where
+  /-- The guards, as expressions. -/
+  guards : Array Expression.Expr := #[]
+  /-- The names of the guards. -/
+  names : List String := []
+  /-- For each function of the program, the guards of the functions it reaches. -/
+  reached : Std.HashMap String Nat := {}
+
+/-- The guards of the functions `ops` and of those they reach. -/
+def DefGuards.ofOps (G : DefGuards) (ops : List String) : Nat :=
+  ops.foldl (fun m o => m ||| G.reached.getD o 0) 0
+
+/-- The guards of the set `mask`. -/
+def DefGuards.toList (G : DefGuards) (mask : Nat) : List Expression.Expr :=
+  (List.range G.guards.size).filterMap fun i => if mask.testBit i then G.guards[i]? else none
+
+/-- The functions that the definition of `f` applies, as a check that applies `f` gets it: its axioms
+    and its body. The body of a recursive function with equations is left out, as the encoder leaves
+    it out (`resolveOnePendingFnDef`). That of one without equations counts, since `encodeTerms`
+    unfolds its calls. -/
+def refsOf (f : Function) : List String :=
+  ((if f.isRecursive && !f.axioms.isEmpty then [] else f.body.toList) ++ f.axioms).flatMap opsOf
+    |>.eraseDups
+
+/-- `p` with the equations of each recursive function conditional on its guard, which is declared
+    before its block, and the guards. `taken` are the names a guard must not have. -/
+def withDefGuards (p : Program) (taken : Std.HashSet String) : Program × DefGuards := Id.run do
+  let mut taken := taken
+  let mut decls := #[]
+  let mut guards := #[]
+  let mut names := #[]
+  let mut reached : Std.HashMap String Nat := {}
+  -- The functions of the program with the functions their definitions apply.
+  let mut refs : Array (String × List String) := #[]
+  for d in p.decls do
+    match d with
+    | .func f _ =>
+      refs := refs.push (f.name.name, refsOf f)
+      decls := decls.push d
+    | .recFuncBlock fs md =>
+      let mut fs' := #[]
+      for f in fs do
+        refs := refs.push (f.name.name, refsOf f)
+        if f.axioms.isEmpty then
+          fs' := fs'.push f
+        else
+          let name := Strata.Name.freshName taken (guardPrefix ++ f.name.name)
+          taken := taken.insert name
+          let guard : Expression.Expr := .op synthLoc ⟨name, ()⟩ (some .bool)
+          reached := reached.insert f.name.name (1 <<< guards.size)
+          guards := guards.push guard
+          names := names.push name
+          decls := decls.push (.func (Core.Function.const ⟨name, ()⟩ LMonoTy.bool) .empty)
+          let eqs := f.axioms.map fun ax => LExpr.mkApp synthLoc Core.boolImpliesOp [guard, ax]
+          fs' := fs'.push { f with axioms := eqs }
+      decls := decls.push (.recFuncBlock fs'.toList md)
+    | d => decls := decls.push d
+  if guards.isEmpty then return (p, {})
+  -- Each round adds a guard to a function or is the last.
+  let mut changed := true
+  let mut fuel := refs.size * guards.size + 1
+  while changed && fuel > 0 do
+    changed := false
+    fuel := fuel - 1
+    for (f, ops) in refs do
+      let old := reached.getD f 0
+      let new := ops.foldl (fun m o => m ||| reached.getD o 0) old
+      if new != old then
+        reached := reached.insert f new
+        changed := true
+  return ({ p with decls := decls.toList }, { guards, names := names.toList, reached })
+
+/-- The names of the variables `e` reads. -/
+def readsOf (e : Expression.Expr) : List String :=
+  ((Lambda.LExpr.freeVars e).map (·.1)).map (fun (x : CoreIdent) => x.name) |>.eraseDups
+
+/-- For each location of `g`, the guards that the values of the variables there may depend on: those
+    of the functions the assigned terms apply, and those the variables they read depend on. Where
+    runs meet, a variable depends on what it depends on in any of them. -/
+def guardsOfVars (G : DefGuards) (g : Graph) : Std.HashMap String (Std.HashMap String Nat) :=
+  Id.run do
+  let edges : Array (Edge × Option (String × Nat × List String)) := g.edges.toArray.map fun e =>
+    (e, match e.action with
+      | .assign x t =>
+        some (x.name, G.ofOps (opsOf t), readsOf t)
+      | _ => none)
+  -- Without an assignment that applies a guarded function no variable depends on one.
+  if edges.all fun (_, a) => a.all (·.2.1 == 0) then return {}
+  let mut at_ : Std.HashMap String (Std.HashMap String Nat) := {}
+  let mut changed := true
+  -- Terminates: each round but the last adds a guard to a variable at a location.
+  let mut fuel := (g.locations.length + g.errors.length) * g.vars.length * G.guards.size + 1
+  while changed && fuel > 0 do
+    changed := false
+    fuel := fuel - 1
+    for (e, a) in edges do
+      let src := at_.getD e.src {}
+      let out := match e.action, a with
+        | .assign .., some (x, own, reads) =>
+          let m := reads.foldl (fun m y => m ||| src.getD y 0) own
+          if m == 0 then src.erase x else src.insert x m
+        | .havoc xs, _ => xs.foldl (fun s (x : CoreIdent) => s.erase x.name) src
+        | _, _ => src
+      if out.isEmpty then continue
+      let mut dst := at_.getD e.dst {}
+      let mut grown := false
+      for (x, m) in out do
+        let old := dst.getD x 0
+        if old ||| m != old then
+          dst := dst.insert x (old ||| m)
+          grown := true
+      if grown then
+        at_ := at_.insert e.dst dst
+        changed := true
+  return at_
+
+/-- `g` with the guards of the functions that each assumed or checked formula depends on assumed by
+    its edge, except those of `known`, which are axioms of `g`. -/
+def Graph.withGuards (G : DefGuards) (known : Nat) (g : Graph) : Graph :=
+  if G.guards.isEmpty then g else
+  let vars := guardsOfVars G g
+  let guardsOf (e : Edge) (t : Expression.Expr) : List Expression.Expr :=
+    let here := vars.getD e.src {}
+    let m := (readsOf t).foldl (fun m x => m ||| here.getD x 0) (G.ofOps (opsOf t))
+    G.toList (m ^^^ (m &&& known))
+  let conj (ds : List Expression.Expr) (t : Expression.Expr) : Expression.Expr :=
+    ds.foldr (fun d t => LExpr.mkApp synthLoc Core.boolAndOp [d, t]) t
+  let impl (ds : List Expression.Expr) (t : Expression.Expr) : Expression.Expr :=
+    ds.foldr (fun d t => LExpr.mkApp synthLoc Core.boolImpliesOp [d, t]) t
+  { g with edges := g.edges.map fun e => match e.action with
+      | .assume (.holds t) => { e with action := .assume (.holds (conj (guardsOf e t) t)) }
+      -- `not (guards => t)`: the guards hold and `t` does not.
+      | .assume (.fails t) => { e with action := .assume (.fails (impl (guardsOf e t) t)) }
+      | _ => e }
+
+/-- The graphs and facts of a program with the guards `G`: each edge assumes the guards its formula
+    depends on, and the guards a fact depends on hold wherever the fact does. -/
+def withGuards (G : DefGuards) (gs : List Graph) (facts : List (Nat × Fact)) :
+    List Graph × List (Nat × Fact) := Id.run do
+  if G.guards.isEmpty then return (gs, facts)
+  -- Each guard once, with the first fact that depends on it.
+  let mut out := #[]
+  let mut known := 0
+  let mut knownFrom : Array (Nat × Nat) := #[]
+  for (i, f) in facts do
+    out := out.push (i, f)
+    let ops := match f with | .axiom e => opsOf e | .distinct es => es.flatMap opsOf
+    let m := G.ofOps ops
+    let new := m ^^^ (m &&& known)
+    if new != 0 then
+      out := out ++ (G.toList new).toArray.map fun d => (i, Fact.axiom d)
+      known := known ||| new
+      knownFrom := knownFrom.push (i, new)
+  let gs := gs.map fun g => g.withGuards G <| knownFrom.foldl (init := 0) fun m (i, new) =>
+    if i < g.declIndex then m ||| new else m
+  return (gs, out.toList)
+
 /-- The environment of `p`: the functions of `factory`, and the datatypes and functions `p`
     declares, as symbolic evaluation builds it for `strata verify`. `factory` is the factory the
     phases leave: the built-in functions, with the monomorphic copies `monomorphizeFunctions`
@@ -654,17 +845,6 @@ def Edge.withoutVars (dropped : List (CoreIdent × String)) (e : Edge) : Edge :=
     { e with action := if ys.isEmpty then .assume .tt else .havoc ys }
   | .assume _ => e
 
-/-- The names of the functions `e` applies. -/
-partial def opsOf (e : Expression.Expr) : List String :=
-  match e with
-  | .op _ n _ => [n.name]
-  | .abs _ _ _ b => opsOf b
-  | .quant _ _ _ _ tr b => opsOf tr ++ opsOf b
-  | .app _ f a => opsOf f ++ opsOf a
-  | .ite _ c t f => opsOf c ++ opsOf t ++ opsOf f
-  | .eq _ a b => opsOf a ++ opsOf b
-  | _ => []
-
 /-- The functions of `E` that the SMT encoding leaves without a definition although the program
     defines them, as `strata verify` does: a recursive function with a body and no axioms (its
     per-constructor axioms, when it has them, carry its definition). `strata verify` decides a call
@@ -715,8 +895,10 @@ open Strata.SMT in
     whose expressions have none (or read such a variable) is over-approximated (`Edge.approximate`),
     and a fact without one is left out and reported with the reason. Returns each graph with the
     terms of its variables and edges, each fact's term or why it has none, and the final context.
-    It fails only if the definitions of the functions the terms use cannot be encoded. -/
-def encodeTerms (E : Core.Env) (p : Program) (gs : List Graph) (facts : List (Nat × Fact)) :
+    It fails only if the definitions of the functions the terms use cannot be encoded.
+    `guards` names the guards (`DefGuards`), which no edge is marked for. -/
+def encodeTerms (E : Core.Env) (p : Program) (gs : List Graph) (facts : List (Nat × Fact))
+    (guards : List String := []) :
     Except Std.Format
       (List EncodedGraphOf × List (Nat × Fact × Except String Term) × Core.SMT.Context) := do
   let factory := E.factory
@@ -727,8 +909,8 @@ def encodeTerms (E : Core.Env) (p : Program) (gs : List Graph) (facts : List (Na
   let undefined := undefinedFns E
   let unfold (e : Expression.Expr) : Expression.Expr :=
     if (opsOf e).any undefined.contains then E.exprEval e else e
-  let dependent := dependentFns E p undefined (facts.flatMap fun (_, f) => match f with
-    | .axiom e => [e] | .distinct es => es)
+  let dependent := (dependentFns E p undefined (facts.flatMap fun (_, f) => match f with
+    | .axiom e => [e] | .distinct es => es)).filter (!guards.contains ·)
   let mut ctx : Core.SMT.Context :=
     { Core.SMT.Context.default with datatypes := .ofFactory E.datatypes, useArrayTheory := true }
   let mut pending : Core.SMT.PendingFnQueue := {}
@@ -928,8 +1110,8 @@ where
 /-- The `cfg-smt` document of the graphs `gs` of a program with environment `E` and facts
     `facts`. -/
 def render (fm : Lean.FileMap) (source : String) (E : Core.Env) (p : Program) (gs : List Graph)
-    (facts : List (Nat × Fact)) : IO (Except Failure String) := do
-  let (encoded, factTerms, ctx) ← match encodeTerms E p gs facts with
+    (facts : List (Nat × Fact)) (guards : List String := []) : IO (Except Failure String) := do
+  let (encoded, factTerms, ctx) ← match encodeTerms E p gs facts guards with
     | .ok r => pure r
     | .error e => return .error (.knownLimitation s!"SMT encoding: {e}")
   let vars : Std.HashSet Strata.SMT.UF :=
@@ -1080,9 +1262,6 @@ within its encoding only where a binder introduces it, and `strata verify` repor
 reads the result of a function with no body of such a type as unknown. Every result of such a
 function is a string of its carrier, so the export states that its encoding is in range, as an
 axiom of the function, and only the checks the rewrite flags for another reason are marked. -/
-
-/-- Where the export's own expressions come from. -/
-def synthLoc : ExprSourceLoc := ExprSourceLoc.synthesized "coreToCfg"
 
 /-- The functions of `p` with no body whose result is a string the rewrite encodes, with its
     carrier. -/
@@ -1308,12 +1487,17 @@ def exportProgram (pgm : StrataDDM.Program) (ictx : Lean.Parser.InputContext)
     match ← (Core.runTransforms program [Strata.Core.passSeparateVarNames] state).toBaseIO with
     | .ok r => pure r
     | .error e => return .error (errorOf e)
+  let taken := Std.HashSet.ofList (program.takenNamesAndFuncs ++
+    state.factory.toArray.toList.map (·.name.name))
+  let (program, G) := withDefGuards program taken
   let E ← match programEnv state.factory program with
     | .ok E => pure E
     | .error e => return .error e
   match programGraphs program loopsUnconstrained with
   | .error e => return .error e
-  | .ok (gs, facts) => render ictx.fileMap source E program gs facts
+  | .ok (gs, facts) =>
+    let (gs, facts) := withGuards G gs facts
+    render ictx.fileMap source E program gs facts G.names
 
 end -- public section
 

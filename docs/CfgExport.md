@@ -229,14 +229,37 @@ reachable only through such an edge, the program may not cover it, and a tool sh
 | Call | The contract of the callee: `requires` is checked (kind `requires`) and then assumed, `free requires` is assumed, outputs are set to arbitrary values, and `ensures` is assumed. If the callee has a body, the edge that assumes its `ensures` has `abstraction`, as the body may do less than the contract allows. A callee without a body means its contract, so the edges are exact. |
 | `cfg` body | Its blocks, under their own labels. The invariants of a block, `@[loopInvariant = (e)]`, are checked each time the block is entered. An invariant that is not an expression is an error, unless its block cannot be reached from the entry: then it is left out, as `strata verify --vcgen symexec` never enters that block. |
 | Lemma | One graph with one edge to an error location. Strata adds lemmas of its own, such as the termination of a recursive function. |
-| Function | `define-fun` in `declarations`, or `declare-fun` without a body. A recursive function is declared, and its equations, one for each constructor of its `@[cases]` parameter, are `axioms` of every graph. |
+| Function | `define-fun` in `declarations`, or `declare-fun` without a body. A recursive function is declared, and its equations, one for each constructor of its `@[cases]` parameter, are `axioms` that hold only under a guard; see [Equations of recursive functions](#equations-of-recursive-functions). |
 | Type declaration, datatype | `declare-sort`, `declare-datatype(s)`. |
-| `axiom`, `distinct` | `axioms` of the graphs of the procedures and lemmas declared after it. |
+| `axiom`, `distinct` | `axioms` of the graphs of the procedures and lemmas declared after it, with the guards of the recursive functions it depends on. |
 | Type parameter of a procedure or lemma | A declared sort. A polymorphic function is copied for each type it is used at. |
 | `Map K V` | `(Array K V)`. Two maps with equal entries are equal. |
 | `string`, `regex`, `Seq T`, `Set T` | The sorts `strata verify` uses: `String`, `RegLan`, `(Seq T)` and `(Array T Bool)`. |
 
 Declarations, the equations of functions and axioms are encoded as `strata verify` encodes them, by the same code.
+
+### Equations of recursive functions
+
+The equations of a recursive function are consistent only if it terminates, which its termination lemmas check. Those of
+`g(n) = g(n) + 1` contradict each other, and would prove every check of the file. `strata verify` gives a check only the
+definitions of the functions that the check and the assumptions before it depend on, and states a termination lemma
+without the functions of the recursive block. The writer follows the same rule within one file:
+
+- For each recursive function `g` with equations, `declarations` has a Boolean constant, its **guard**, usually
+  `|$__def#g|`. Each equation is an axiom `(=> |$__def#g| equation)`.
+- An `assume` edge, such as the edge of a check, assumes the guard of each function that its formula depends on: that the
+  formula applies, that the definition of such a function applies, or that the value of a variable the formula reads was
+  computed with. The formula `e` becomes `(and guard e)`, and the edge of a check `(not (=> guard e))`.
+- An `assign` assumes no guard. The guard is a constant, so assumed where the variable is read it also gives the equations
+  for the value assigned before.
+- The guards of the functions an `axiom` or `distinct` declaration depends on are `axioms` of the graphs it holds in.
+
+A reader needs to know nothing about guards. If no edge on a run assumes the guard of `g`, the guard can be false, and the
+equations of `g` say nothing about that run. A check that does depend on `g` is only worth as much as the termination
+lemmas of `g`, as in `strata verify`: a program is correct only if all its graphs are.
+
+A graph can still assume more than `strata verify`, never less: where branches or iterations of a loop meet, a variable
+depends on the functions of every assignment that may reach that point, whichever run is taken.
 
 A model checker can prove a loop without a sufficient invariant, as the loop is still there. `strata verify` cuts loops and
 needs the invariant.
