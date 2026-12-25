@@ -21,7 +21,8 @@ knowing Strata.
 Calls are replaced by the contracts of their callees (`callElim`, as in `strata verify`); the
 assumption of the `ensures` of a callee with a body becomes an edge with `abstraction`. A
 structured body is lowered to a control-flow graph by `Core.stmtsToCFG`, which turns loop
-invariants and measures into asserts at the loop head; a `cfg` body is used as it is, with the
+invariants into asserts at the loop head; the checks of a loop's measure are put into its body
+before (`measuresToAsserts`), as in `strata verify`. A `cfg` body is used as it is, with the
 invariants of a block as asserts at its start (`cfgInvariantsToAsserts`). Every command becomes
 one edge.
 `requires` is assumed at the start, `ensures` is checked at the end, and each `old g` is a
@@ -238,11 +239,13 @@ def addCover (src dst : String) (label : String) (e : Expression.Expr)
 def coverRange (e : Expression.Expr) (md : MetaData Expression) : Option SourceRange :=
   ((getFileRange md).map (·.range)).filter (!·.isNone) <|> exprRange? e
 
+/-- Whether `md` is the metadata of a check of a loop's measure (`measuresToAsserts`). -/
+def isMeasureCheck (md : MetaData Expression) : Bool :=
+  md.isGeneratedBy InsertLoopInvAsserts.generatedMark
+
 /-- The edges of command `c` from `src` to `dst`. `kindOf` gives the kind of an assert by its
-    label, and `rangeOfAssert` its range when its metadata has none. -/
-def addCommand (kindOf : String → CheckKind)
-    (rangeOfAssert : String → Expression.Expr → Option SourceRange)
-    (src dst : String) : Command → BuildM Unit
+    label, except that of a measure's check, which its metadata tells. -/
+def addCommand (kindOf : String → CheckKind) (src dst : String) : Command → BuildM Unit
   | .call pname .. => throw (.internalError s!"the call of '{pname}' after call elimination")
   | .cmd c =>
     match c with
@@ -252,23 +255,21 @@ def addCommand (kindOf : String → CheckKind)
     | .set x (.det e) md => addEdge src dst (.assign x e) (rangeOf md [e])
     | .assume l e md => addEdge src dst (.assume (.holds e)) (rangeOf md [e]) (abstractionOf l)
     | .assert l e md =>
-      let range := ((getFileRange md).map (·.range)).filter (!·.isNone) <|> rangeOfAssert l e
-      addCheck src dst (displayLabel l) (kindOf l) e range (checkAbstraction md)
+      let kind := if isMeasureCheck md then .measure else kindOf l
+      addCheck src dst (displayLabel l) kind e (rangeOf md [e]) (checkAbstraction md)
     | .cover l e md =>
       addCover src dst (displayLabel l) e (coverRange e md) (checkAbstraction md)
 
 /-- The edges of a chain of commands from `first`: the location after the `i`-th command is
     `pfx#i`. Returns the location after the last command. -/
-def addCommands (kindOf : String → CheckKind)
-    (rangeOfAssert : String → Expression.Expr → Option SourceRange)
-    (pfx first : String) (cs : List Command) : BuildM String := do
+def addCommands (kindOf : String → CheckKind) (pfx first : String) (cs : List Command) : BuildM String := do
   let mut cur := first
   let mut i := 0
   for c in cs do
     i := i + 1
     let next := s!"{pfx}#{i}"
     addLoc next
-    addCommand kindOf rangeOfAssert cur next c
+    addCommand kindOf cur next c
     cur := next
   return cur
 
@@ -361,31 +362,66 @@ def collectVars (owner : String) (vs : List (CoreIdent × Expression.Ty)) :
 def freeVarsOf (es : List Expression.Expr) : List (CoreIdent × Expression.Ty) :=
   es.flatMap Expression.typedFvars
 
-def measureLbPrefix : String := "measure_lb_"
-def measureDecreasePrefix : String := "measure_decrease_"
-
 /-- `base`, with primes appended until it is none of the block labels `labels`. Then `base#i` is
     not the location after a command of a block either, as that is `l#i` for a label `l`. -/
 partial def freshName (labels : List String) (base : String) : String :=
   if labels.contains base then freshName labels (base ++ "'") else base
 
 /-- `cfg`, the lowering of a structured body, with the flag `stringsToSmt.unconstrained` on the
-    checks of its loops' invariants (labelled `invs`, or generated) and measures. The lowering
-    builds them after the string rewrite, which cannot flag them; `loopProbes` finds whether it
-    would. -/
+    checks of its loops' invariants (labelled `invs`, or generated) and measures. They are built
+    after the string rewrite, which cannot flag them; `withLoopProbes` finds whether it would. -/
 def markLoopChecks (invs : List String) (cfg : CFG String (DetBlock String Command Expression)) :
     CFG String (DetBlock String Command Expression) :=
-  let isLoopCheck (l : String) : Bool :=
-    invs.contains l || l.startsWith Imperative.StructuredToUnstructured.invariantPrefix ||
-      l.startsWith measureLbPrefix || l.startsWith measureDecreasePrefix
+  let isInvariant (l : String) : Bool :=
+    invs.contains l || l.startsWith Imperative.StructuredToUnstructured.invariantPrefix
   { cfg with blocks := cfg.blocks.map fun (l, b) => (l, { b with cmds := b.cmds.map fun c =>
       match c with
       | .cmd (.assert al e md) =>
-        if isLoopCheck al then
+        if isInvariant al || isMeasureCheck md then
           .cmd (.assert al e (md.push { fld := .label Core.StringsToSmt.unconstrainedFlag,
                                         value := .switch true }))
         else c
       | c => c }) }
+
+/-- `ss` with the checks of each loop's measure `m` in its body `b`, as `strata verify` puts them
+    there: `m_old := m; assert !(m_old < 0); b; assert m < m_old`. So a measure may be negative
+    where the loop is not entered or ends. `Core.stmtsToCFG` would check the bound at the loop head,
+    before the loop condition. The state is the number of the next loop with a measure; the numbers
+    `taken` are left out. The snapshots `m_old` are named under the prefix `mp`. -/
+partial def measuresToAsserts (mp : String) (taken : Std.HashSet String) (ss : Statements) :
+    StateM Nat Statements :=
+  ss.mapM fun s => match s with
+    | .block l b md => return .block l (← measuresToAsserts mp taken b) md
+    | .ite c t f md =>
+      return .ite c (← measuresToAsserts mp taken t) (← measuresToAsserts mp taken f) md
+    | .loop g none is b md => return .loop g none is (← measuresToAsserts mp taken b) md
+    | .loop g (some m) is b md => do
+      let mut k ← get
+      while taken.contains s!"loop_{k}" do k := k + 1
+      set (k + 1)
+      let n := s!"loop_{k}"
+      -- The range of a check is that of the measure, not of the loop.
+      let mmd : MetaData Expression := match exprRange? m with
+        | some r => .ofSourceRange (((getFileRange md).map (·.file)).getD (.file "")) r
+        | none => md
+      let b ← measuresToAsserts mp taken b
+      return .loop g none is (InsertLoopInvAsserts.measurePre mp n (some m) mmd ++ b ++
+        InsertLoopInvAsserts.measurePost mp n (some m) mmd) md
+    | s => return s
+
+/-- `p` with `measuresToAsserts` applied to each structured body. The names of the snapshots and
+    the labels of the checks are none of `p`'s. -/
+def programMeasuresToAsserts (p : Program) : Program :=
+  let names := p.internalNames
+  let mp := InsertLoopInvAsserts.chosenPrefix p
+  let taken := InsertLoopInvAsserts.avoidedLoopNums names mp p
+  let decls := p.decls.mapM (m := StateM Nat) fun d => match d with
+    | .proc q md => match q.body with
+      | .structured ss o =>
+        return .proc { q with body := .structured (← measuresToAsserts mp taken ss) o } md
+      | _ => return d
+    | d => return d
+  { p with decls := (decls.run 0).1 }
 
 /-- The graph of procedure `p`, or `none` when it has no body. -/
 def procedureGraph (p : Procedure) (loopsUnconstrained : Bool := false) :
@@ -418,24 +454,13 @@ def procedureGraph (p : Procedure) (loopsUnconstrained : Bool := false) :
       | some i => cs.eraseIdx i
       | none => cs
     | _ => cs)
-  -- Invariant asserts carry no source location; measure asserts carry a generated label and no
-  -- source location. The kind comes from the label, the range from the expression.
-  let measureRanges : List (String × SourceRange) := cmds.filterMap fun
-    | .cmd (.assert l e _) =>
-      if l.startsWith measureDecreasePrefix then
-        (exprRange? e).map ((l.drop measureDecreasePrefix.length).toString, ·)
-      else none
-    | _ => none
+  -- Invariant asserts carry no source location: the kind comes from the label, the range from the
+  -- expression.
   let kindOf (l : String) : CheckKind :=
     if invLabels.contains l || l.startsWith cfgInvariantPrefix ||
         l.startsWith Imperative.StructuredToUnstructured.invariantPrefix then .invariant
-    else if l.startsWith measureLbPrefix || l.startsWith measureDecreasePrefix then .measure
     else if l.startsWith Core.CallElim.callElimAssertPrefix then .requires
     else .assert
-  let rangeOfAssert (l : String) (e : Expression.Expr) : Option SourceRange :=
-    if l.startsWith measureLbPrefix then
-      measureRanges.lookup (l.drop measureLbPrefix.length).toString
-    else exprRange? e
   let pres := p.spec.preconditions.toList
   let posts := p.spec.postconditions.toList.filter (·.2.attr == .Default)
   let specExprs := pres.map (·.2.expr) ++ posts.map (·.2.expr)
@@ -471,7 +496,7 @@ def procedureGraph (p : Procedure) (loopsUnconstrained : Bool := false) :
     if prologue.isEmpty then addEdge start cfg.entry (.assume .tt)
     for (l, b) in cfg.blocks do
       addLoc l
-      let last ← addCommands kindOf rangeOfAssert l l b.cmds
+      let last ← addCommands kindOf l l b.cmds
       addTransfer exit last b.transfer
     addLoc exit
     for (l, c) in posts do
@@ -505,6 +530,7 @@ def lemmaGraph (l : Lemma) (md : MetaData Expression) : Except Failure Graph := 
     are read from the program by `programEnv`. -/
 def programGraphs (p : Program) (loopsUnconstrained : List String := []) :
     Except Failure (List Graph × List (Nat × Fact)) := do
+  let p := programMeasuresToAsserts p
   let mut gs := #[]
   let mut facts := #[]
   for (d, i) in p.decls.zipIdx do
@@ -745,7 +771,7 @@ def jsonLines (ind : String) (items : List String) : String :=
 def symbol (name : String) : String := Strata.SMT.Symbol.toSMTString name
 
 /-- `e` with each unannotated read of a variable of `vars` annotated with its type. The
-    lowering reads the variables it introduces (loop measures, nondeterministic guards) without
+    lowering reads the variables it introduces for nondeterministic guards without
     annotations. -/
 partial def annotate (vars : List (CoreIdent × LMonoTy)) (e : Expression.Expr) :
     Expression.Expr :=
@@ -1365,7 +1391,7 @@ def loopProbeLabel : String := "$__coreToCfgLoopProbe"
 /-- `ss` with an `assert true` (`loopProbeLabel`) at the start of the body of each loop with an
     invariant or a measure. The string rewrite flags it when anything of the loop, its invariants
     and measure included, or the path into it reaches a value no range constraint does: as it
-    would flag those checks, which the lowering builds only after it. -/
+    would flag those checks, which are built only after it. -/
 partial def withLoopProbes (ss : Statements) : Statements :=
   ss.map fun s => match s with
     | .block l b md => .block l (withLoopProbes b) md

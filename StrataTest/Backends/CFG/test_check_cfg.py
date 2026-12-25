@@ -24,6 +24,10 @@ EXPECTED = {
     "Calls": {"bigger": OK, "four": OK, "next": MAYBE},
     "Sorts": {"stored": OK, "wraps": OK, "positive": BAD},
     "Cover": {"positive": COVERED, "dead": OK},
+    # The checks of the measure of each loop: it is not negative when an iteration starts, and smaller when it ends.
+    "Measure": {f"insertLoopInvAssert_measure_{check}_loop_{loop}": verdict
+                for loop, verdicts in enumerate([(OK, OK), (OK, OK), (OK, OK), (BAD, OK), (BAD, OK), (OK, BAD)])
+                for check, verdict in zip(("lb", "decrease"), verdicts)},
 }
 # The exit code of check_cfg.py where `code` does not give it: a cover that is not reached gives 2.
 CODES = {"Cover": 2}

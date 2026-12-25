@@ -1,0 +1,180 @@
+{
+  "format": "cfg-smt",
+  "version": 1,
+  "source": "Measure.core.st",
+  "declarations": [],
+  "graphs": [
+    {
+      "name": "Up",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "i", "sort": "Int"},
+        {"name": "m", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "loop", "loopHead": true},
+        {"id": "enter"},
+        {"id": "body"},
+        {"id": "end"},
+        {"id": "exit"},
+        {"id": "low", "error": {"label": "insertLoopInvAssert_measure_lb_loop_0", "kind": "measure", "range": {"startLine": 9, "startColumn": 15, "endLine": 9, "endColumn": 28}}},
+        {"id": "same", "error": {"label": "insertLoopInvAssert_measure_decrease_loop_0", "kind": "measure", "range": {"startLine": 9, "startColumn": 15, "endLine": 9, "endColumn": 28}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "loop", "assign": {"variable": "i", "term": "0"}},
+        {"from": "loop", "to": "enter", "assume": "(< i n)"},
+        {"from": "loop", "to": "exit", "assume": "(not (< i n))"},
+        {"from": "enter", "to": "body", "assign": {"variable": "m", "term": "(- n i)"}},
+        {"from": "body", "to": "low", "assume": "(< m 0)"},
+        {"from": "body", "to": "end", "assign": {"variable": "i", "term": "(+ i 2)"}},
+        {"from": "end", "to": "same", "assume": "(not (< (- n i) m))"},
+        {"from": "end", "to": "loop", "assume": "true"}
+      ]
+    },
+    {
+      "name": "Nested",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "i", "sort": "Int"},
+        {"name": "j", "sort": "Int"},
+        {"name": "m", "sort": "Int"},
+        {"name": "k", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "outer", "loopHead": true},
+        {"id": "enter"},
+        {"id": "body"},
+        {"id": "inner", "loopHead": true},
+        {"id": "enterInner"},
+        {"id": "bodyInner"},
+        {"id": "endInner"},
+        {"id": "after"},
+        {"id": "leave"},
+        {"id": "next"},
+        {"id": "end"},
+        {"id": "exit"},
+        {"id": "low", "error": {"label": "insertLoopInvAssert_measure_lb_loop_1", "kind": "measure", "range": {"startLine": 23, "startColumn": 17, "endLine": 23, "endColumn": 30}}},
+        {"id": "same", "error": {"label": "insertLoopInvAssert_measure_decrease_loop_1", "kind": "measure", "range": {"startLine": 23, "startColumn": 17, "endLine": 23, "endColumn": 30}}},
+        {"id": "lowInner", "error": {"label": "insertLoopInvAssert_measure_lb_loop_2", "kind": "measure", "range": {"startLine": 27, "startColumn": 19, "endLine": 27, "endColumn": 20}}},
+        {"id": "sameInner", "error": {"label": "insertLoopInvAssert_measure_decrease_loop_2", "kind": "measure", "range": {"startLine": 27, "startColumn": 19, "endLine": 27, "endColumn": 20}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "outer", "assign": {"variable": "i", "term": "0"}},
+        {"from": "outer", "to": "enter", "assume": "(< i n)"},
+        {"from": "outer", "to": "exit", "assume": "(not (< i n))"},
+        {"from": "enter", "to": "body", "assign": {"variable": "m", "term": "(- n i)"}},
+        {"from": "body", "to": "low", "assume": "(< m 0)"},
+        {"from": "body", "to": "inner", "assign": {"variable": "j", "term": "i"}},
+        {"from": "inner", "to": "enterInner", "assume": "(> j 0)"},
+        {"from": "inner", "to": "after", "assume": "(not (> j 0))"},
+        {"from": "enterInner", "to": "bodyInner", "assign": {"variable": "k", "term": "j"}},
+        {"from": "bodyInner", "to": "lowInner", "assume": "(< k 0)"},
+        {"from": "bodyInner", "to": "endInner", "assign": {"variable": "j", "term": "(- j 1)"}},
+        {"from": "endInner", "to": "sameInner", "assume": "(not (< j k))"},
+        {"from": "endInner", "to": "inner", "assume": "true"},
+        {"from": "after", "to": "leave", "assume": "(= i 1)"},
+        {"from": "after", "to": "next", "assume": "(not (= i 1))"},
+        {"from": "leave", "to": "exit", "assign": {"variable": "i", "term": "0"}},
+        {"from": "next", "to": "end", "assign": {"variable": "i", "term": "(+ i 1)"}},
+        {"from": "end", "to": "same", "assume": "(not (< (- n i) m))"},
+        {"from": "end", "to": "outer", "assume": "true"}
+      ]
+    },
+    {
+      "name": "Inside",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "i", "sort": "Int"},
+        {"name": "m", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "loop", "loopHead": true},
+        {"id": "enter"},
+        {"id": "body"},
+        {"id": "end"},
+        {"id": "exit"},
+        {"id": "low", "error": {"label": "insertLoopInvAssert_measure_lb_loop_3", "kind": "measure", "range": {"startLine": 46, "startColumn": 15, "endLine": 46, "endColumn": 40}}},
+        {"id": "same", "error": {"label": "insertLoopInvAssert_measure_decrease_loop_3", "kind": "measure", "range": {"startLine": 46, "startColumn": 15, "endLine": 46, "endColumn": 40}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "loop", "assign": {"variable": "i", "term": "0"}},
+        {"from": "loop", "to": "enter", "assume": "(< i n)"},
+        {"from": "loop", "to": "exit", "assume": "(not (< i n))"},
+        {"from": "enter", "to": "body", "assign": {"variable": "m", "term": "(- (- n i) 2)"}},
+        {"from": "body", "to": "low", "assume": "(< m 0)"},
+        {"from": "body", "to": "end", "assign": {"variable": "i", "term": "(+ i 1)"}},
+        {"from": "end", "to": "same", "assume": "(not (< (- (- n i) 2) m))"},
+        {"from": "end", "to": "loop", "assume": "true"}
+      ]
+    },
+    {
+      "name": "Star",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "i", "sort": "Int"},
+        {"name": "m", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "loop", "loopHead": true},
+        {"id": "enter"},
+        {"id": "body"},
+        {"id": "end"},
+        {"id": "exit"},
+        {"id": "low", "error": {"label": "insertLoopInvAssert_measure_lb_loop_4", "kind": "measure", "range": {"startLine": 58, "startColumn": 15, "endLine": 58, "endColumn": 28}}},
+        {"id": "same", "error": {"label": "insertLoopInvAssert_measure_decrease_loop_4", "kind": "measure", "range": {"startLine": 58, "startColumn": 15, "endLine": 58, "endColumn": 28}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "loop", "assign": {"variable": "i", "term": "0"}},
+        {"from": "loop", "to": "enter", "assume": "true"},
+        {"from": "loop", "to": "exit", "assume": "true"},
+        {"from": "enter", "to": "body", "assign": {"variable": "m", "term": "(- n i)"}},
+        {"from": "body", "to": "low", "assume": "(< m 0)"},
+        {"from": "body", "to": "end", "assign": {"variable": "i", "term": "(+ i 1)"}},
+        {"from": "end", "to": "same", "assume": "(not (< (- n i) m))"},
+        {"from": "end", "to": "loop", "assume": "true"}
+      ]
+    },
+    {
+      "name": "Constant",
+      "variables": [
+        {"name": "n", "sort": "Int"},
+        {"name": "i", "sort": "Int"},
+        {"name": "m", "sort": "Int"}
+      ],
+      "axioms": [],
+      "initial": "start",
+      "locations": [
+        {"id": "start"},
+        {"id": "loop", "loopHead": true},
+        {"id": "enter"},
+        {"id": "body"},
+        {"id": "end"},
+        {"id": "exit"},
+        {"id": "low", "error": {"label": "insertLoopInvAssert_measure_lb_loop_5", "kind": "measure", "range": {"startLine": 70, "startColumn": 15, "endLine": 70, "endColumn": 16}}},
+        {"id": "same", "error": {"label": "insertLoopInvAssert_measure_decrease_loop_5", "kind": "measure", "range": {"startLine": 70, "startColumn": 15, "endLine": 70, "endColumn": 16}}}
+      ],
+      "edges": [
+        {"from": "start", "to": "loop", "assign": {"variable": "i", "term": "0"}},
+        {"from": "loop", "to": "enter", "assume": "(< i n)"},
+        {"from": "loop", "to": "exit", "assume": "(not (< i n))"},
+        {"from": "enter", "to": "body", "assign": {"variable": "m", "term": "n"}},
+        {"from": "body", "to": "low", "assume": "(< m 0)"},
+        {"from": "body", "to": "end", "assign": {"variable": "i", "term": "(+ i 1)"}},
+        {"from": "end", "to": "same", "assume": "(not (< n m))"},
+        {"from": "end", "to": "loop", "assume": "true"}
+      ]
+    }
+  ]
+}

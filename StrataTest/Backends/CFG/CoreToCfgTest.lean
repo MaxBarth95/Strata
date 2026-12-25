@@ -114,56 +114,54 @@ info: {
         {"name": "r", "sort": "Int"},
         {"name": "sum", "sort": "Int"},
         {"name": "i", "sort": "Int"},
-        {"name": "$__s2u_loop_measure$_3", "sort": "Int"}
+        {"name": "$__loop_measure_loop_0", "sort": "Int"}
       ],
       "axioms": [],
       "initial": "start",
       "locations": [
         {"id": "start"},
-        {"id": "$__s2u_before_loop$_8"},
-        {"id": "$__s2u_before_loop$_8#1"},
-        {"id": "$__s2u_before_loop$_8#2"},
-        {"id": "$__s2u_before_loop$_8#3"},
+        {"id": "$__s2u_before_loop$_6"},
+        {"id": "$__s2u_before_loop$_6#1"},
+        {"id": "$__s2u_before_loop$_6#2"},
+        {"id": "$__s2u_before_loop$_6#3"},
         {"id": "$__s2u_loop_entry$_2", "loopHead": true},
         {"id": "$__s2u_loop_entry$_2#1"},
         {"id": "$__s2u_loop_entry$_2#2"},
-        {"id": "$__s2u_loop_entry$_2#3"},
-        {"id": "$__s2u_loop_entry$_2#4"},
-        {"id": "$__s2u_loop_entry$_2#5"},
-        {"id": "$__s2u_l$_5"},
-        {"id": "$__s2u_l$_5#1"},
-        {"id": "$__s2u_measure_decrease$_4"},
+        {"id": "$__s2u_l$_3"},
+        {"id": "$__s2u_l$_3#1"},
+        {"id": "$__s2u_l$_3#2"},
+        {"id": "$__s2u_l$_3#3"},
+        {"id": "$__s2u_l$_3#4"},
         {"id": "$__s2u_l$_1"},
         {"id": "$__s2u_l$_1#1"},
         {"id": "$__s2u_l$_1#2"},
         {"id": "exit"},
-        {"id": "error#0", "error": {"label": "$__s2u_inv$_6", "kind": "invariant", "range": {"startLine": 15, "startColumn": 15, "endLine": 15, "endColumn": 27}}},
-        {"id": "error#1", "error": {"label": "$__s2u_inv$_7", "kind": "invariant", "range": {"startLine": 16, "startColumn": 16, "endLine": 16, "endColumn": 60}}},
-        {"id": "error#2", "error": {"label": "measure_lb_$__s2u_loop_measure$_3", "kind": "measure", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}}},
-        {"id": "error#3", "error": {"label": "measure_decrease_$__s2u_loop_measure$_3", "kind": "measure", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}}},
+        {"id": "error#0", "error": {"label": "$__s2u_inv$_4", "kind": "invariant", "range": {"startLine": 15, "startColumn": 15, "endLine": 15, "endColumn": 27}}},
+        {"id": "error#1", "error": {"label": "$__s2u_inv$_5", "kind": "invariant", "range": {"startLine": 16, "startColumn": 16, "endLine": 16, "endColumn": 60}}},
+        {"id": "error#2", "error": {"label": "insertLoopInvAssert_measure_lb_loop_0", "kind": "measure", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}}},
+        {"id": "error#3", "error": {"label": "insertLoopInvAssert_measure_decrease_loop_0", "kind": "measure", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}}},
         {"id": "error#4", "error": {"label": "sum_assert", "kind": "assert", "range": {"startLine": 21, "startColumn": 3, "endLine": 21, "endColumn": 71}}},
         {"id": "error#5", "error": {"label": "neg_cond", "kind": "assert", "range": {"startLine": 22, "startColumn": 3, "endLine": 22, "endColumn": 31}}}
       ],
       "edges": [
-        {"from": "start", "to": "$__s2u_before_loop$_8", "assume": "(>= n 0)", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 27}},
-        {"from": "$__s2u_before_loop$_8", "to": "$__s2u_before_loop$_8#1", "havoc": ["sum"], "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 17}},
-        {"from": "$__s2u_before_loop$_8#1", "to": "$__s2u_before_loop$_8#2", "havoc": ["i"], "range": {"startLine": 9, "startColumn": 3, "endLine": 9, "endColumn": 15}},
-        {"from": "$__s2u_before_loop$_8#2", "to": "$__s2u_before_loop$_8#3", "assign": {"variable": "sum", "term": "0"}, "range": {"startLine": 11, "startColumn": 3, "endLine": 11, "endColumn": 12}},
-        {"from": "$__s2u_before_loop$_8#3", "to": "$__s2u_loop_entry$_2", "assign": {"variable": "i", "term": "0"}, "range": {"startLine": 12, "startColumn": 3, "endLine": 12, "endColumn": 10}},
+        {"from": "start", "to": "$__s2u_before_loop$_6", "assume": "(>= n 0)", "range": {"startLine": 5, "startColumn": 3, "endLine": 5, "endColumn": 27}},
+        {"from": "$__s2u_before_loop$_6", "to": "$__s2u_before_loop$_6#1", "havoc": ["sum"], "range": {"startLine": 8, "startColumn": 3, "endLine": 8, "endColumn": 17}},
+        {"from": "$__s2u_before_loop$_6#1", "to": "$__s2u_before_loop$_6#2", "havoc": ["i"], "range": {"startLine": 9, "startColumn": 3, "endLine": 9, "endColumn": 15}},
+        {"from": "$__s2u_before_loop$_6#2", "to": "$__s2u_before_loop$_6#3", "assign": {"variable": "sum", "term": "0"}, "range": {"startLine": 11, "startColumn": 3, "endLine": 11, "endColumn": 12}},
+        {"from": "$__s2u_before_loop$_6#3", "to": "$__s2u_loop_entry$_2", "assign": {"variable": "i", "term": "0"}, "range": {"startLine": 12, "startColumn": 3, "endLine": 12, "endColumn": 10}},
         {"from": "$__s2u_loop_entry$_2", "to": "error#0", "assume": "(not (<= i n))", "range": {"startLine": 15, "startColumn": 15, "endLine": 15, "endColumn": 27}},
         {"from": "$__s2u_loop_entry$_2", "to": "$__s2u_loop_entry$_2#1", "assume": "true"},
         {"from": "$__s2u_loop_entry$_2#1", "to": "error#1", "assume": "(not (= (div (* i (- i 1)) 2) sum))", "range": {"startLine": 16, "startColumn": 16, "endLine": 16, "endColumn": 60}},
         {"from": "$__s2u_loop_entry$_2#1", "to": "$__s2u_loop_entry$_2#2", "assume": "true"},
-        {"from": "$__s2u_loop_entry$_2#2", "to": "$__s2u_loop_entry$_2#3", "havoc": ["$__s2u_loop_measure$_3"]},
-        {"from": "$__s2u_loop_entry$_2#3", "to": "$__s2u_loop_entry$_2#4", "assume": "(= $__s2u_loop_measure$_3 (- n i))", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
-        {"from": "$__s2u_loop_entry$_2#4", "to": "error#2", "assume": "(not (not (< $__s2u_loop_measure$_3 0)))", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
-        {"from": "$__s2u_loop_entry$_2#4", "to": "$__s2u_loop_entry$_2#5", "assume": "true"},
-        {"from": "$__s2u_loop_entry$_2#5", "to": "$__s2u_l$_5", "assume": "(< i n)", "range": {"startLine": 13, "startColumn": 9, "endLine": 13, "endColumn": 21}},
-        {"from": "$__s2u_loop_entry$_2#5", "to": "$__s2u_l$_1", "assume": "(not (< i n))", "range": {"startLine": 13, "startColumn": 9, "endLine": 13, "endColumn": 21}},
-        {"from": "$__s2u_l$_5", "to": "$__s2u_l$_5#1", "assign": {"variable": "sum", "term": "(+ sum i)"}, "range": {"startLine": 18, "startColumn": 5, "endLine": 18, "endColumn": 28}},
-        {"from": "$__s2u_l$_5#1", "to": "$__s2u_measure_decrease$_4", "assign": {"variable": "i", "term": "(+ i 1)"}, "range": {"startLine": 19, "startColumn": 5, "endLine": 19, "endColumn": 24}},
-        {"from": "$__s2u_measure_decrease$_4", "to": "error#3", "assume": "(not (< (- n i) $__s2u_loop_measure$_3))", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
-        {"from": "$__s2u_measure_decrease$_4", "to": "$__s2u_loop_entry$_2", "assume": "true"},
+        {"from": "$__s2u_loop_entry$_2#2", "to": "$__s2u_l$_3", "assume": "(< i n)", "range": {"startLine": 13, "startColumn": 9, "endLine": 13, "endColumn": 21}},
+        {"from": "$__s2u_loop_entry$_2#2", "to": "$__s2u_l$_1", "assume": "(not (< i n))", "range": {"startLine": 13, "startColumn": 9, "endLine": 13, "endColumn": 21}},
+        {"from": "$__s2u_l$_3", "to": "$__s2u_l$_3#1", "assign": {"variable": "$__loop_measure_loop_0", "term": "(- n i)"}, "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
+        {"from": "$__s2u_l$_3#1", "to": "error#2", "assume": "(not (not (< $__loop_measure_loop_0 0)))", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
+        {"from": "$__s2u_l$_3#1", "to": "$__s2u_l$_3#2", "assume": "true"},
+        {"from": "$__s2u_l$_3#2", "to": "$__s2u_l$_3#3", "assign": {"variable": "sum", "term": "(+ sum i)"}, "range": {"startLine": 18, "startColumn": 5, "endLine": 18, "endColumn": 28}},
+        {"from": "$__s2u_l$_3#3", "to": "$__s2u_l$_3#4", "assign": {"variable": "i", "term": "(+ i 1)"}, "range": {"startLine": 19, "startColumn": 5, "endLine": 19, "endColumn": 24}},
+        {"from": "$__s2u_l$_3#4", "to": "error#3", "assume": "(not (< (- n i) $__loop_measure_loop_0))", "range": {"startLine": 14, "startColumn": 15, "endLine": 14, "endColumn": 28}},
+        {"from": "$__s2u_l$_3#4", "to": "$__s2u_loop_entry$_2", "assume": "true"},
         {"from": "$__s2u_l$_1", "to": "error#4", "assume": "(not (= (div (* n (- n 1)) 2) sum))", "range": {"startLine": 21, "startColumn": 3, "endLine": 21, "endColumn": 71}},
         {"from": "$__s2u_l$_1", "to": "$__s2u_l$_1#1", "assume": "true"},
         {"from": "$__s2u_l$_1#1", "to": "error#5", "assume": "(not (= i n))", "range": {"startLine": 22, "startColumn": 3, "endLine": 22, "endColumn": 31}},
@@ -1515,6 +1513,33 @@ procedure M(s : cpString) {
   var i : int := 0;
   while (int.lt(i, 3))
     invariant [plain]: int.ge(i, 0)
+  { i := int.add(i, 1); }
+};
+"
+
+-- The checks of a loop's measure are marked in the same way. They are in the loop body, after the
+-- loop condition; for `while *` they are on the branch that enters the body. The second loop does
+-- not take the number 0, whose label the program uses itself.
+/--
+info: declarations: 1
+graph L: 0 axioms, variables [s : String, i : Int, $__loop_measure_loop_1 : Int]
+  $__s2u_l$_2#1 -> error#0: a string value may lie outside the encoding of its type (strings without range constraints)
+  $__s2u_l$_2#3 -> error#1: a string value may lie outside the encoding of its type (strings without range constraints)
+graph M: 0 axioms, variables [n : Int, i : Int, $__s2u_nondet_loop$_3 : Bool, $__loop_measure_loop_2 : Int]
+-/
+#guard_msgs in
+#eval run "LoopStringMeasure.core.st" (summary := true) (approximations := true) "program Core;
+procedure L(s : cpString) {
+  var i : int := 0;
+  while (int.lt(i, 3))
+    decreases int.sub(cpstr.to_int(s), i)
+  { i := int.add(i, 1); }
+};
+procedure M(n : int) {
+  var i : int := 0;
+  assert [insertLoopInvAssert_measure_lb_loop_0]: i == 0;
+  while *
+    decreases int.sub(n, i)
   { i := int.add(i, 1); }
 };
 "
